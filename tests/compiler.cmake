@@ -63,3 +63,21 @@ execute_process(COMMAND "${GAZAN}" inspect "${work}/Fold.gazc"
 if(NOT status EQUAL 0 OR NOT listing MATCHES "INTEGER 42" OR listing MATCHES "ADD")
     message(FATAL_ERROR "Ожидалась свёртка констант: ${listing}")
 endif()
+
+file(COPY "${SOURCE_DIR}/examples/Управление/Управление.gaz" DESTINATION "${work}")
+file(COPY "${SOURCE_DIR}/examples/Управление/Счётчик.gaz" DESTINATION "${work}")
+execute_process(COMMAND "${GAZAN}" compile "${work}/Управление.gaz" RESULT_VARIABLE status ERROR_VARIABLE errors)
+if(NOT status EQUAL 0)
+    message(FATAL_ERROR "${errors}")
+endif()
+execute_process(COMMAND "${GAZAN}" inspect "${work}/Управление.gazc" RESULT_VARIABLE status OUTPUT_VARIABLE listing)
+if(NOT status EQUAL 0 OR NOT listing MATCHES "GAZC 6" OR NOT listing MATCHES "JAVA_CALL newObject 1"
+    OR NOT listing MATCHES "JAVA_CALL setTime 1" OR NOT listing MATCHES "JUMP_FALSE")
+    message(FATAL_ERROR "Ожидался серверный модуль GAZC 6: ${listing}")
+endif()
+
+file(WRITE "${work}/NoServer.gaz" "класс NoServer:\nпри запуске:\nвыполнить классЯва(\"java.lang.String\").valueOf(1)\nконец\nконец класса\n")
+execute_process(COMMAND "${GAZAN}" check "${work}/NoServer.gaz" RESULT_VARIABLE status ERROR_VARIABLE errors)
+if(status EQUAL 0 OR NOT errors MATCHES "GZ1003")
+    message(FATAL_ERROR "Ожидался отказ компилировать вызов серверного API в консольном классе: ${errors}")
+endif()

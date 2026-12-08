@@ -15,13 +15,24 @@ public:
         Class result;
         blanks();
         if (match("пакет")) { result.package = qualified(); line(); }
-        while (match("подключить")) { result.imports.push_back(qualified()); line(); }
+        while (match("подключить")) {
+            if (match("класс")) result.classes.push_back(identifier());
+            else result.imports.push_back(qualified());
+            line();
+        }
         match("открытый");
         expect("класс");
         result.name = identifier();
         if (match("наследует")) { expect("Плагин"); result.plugin = true; }
         expect(":");
         line();
+        if (match("версия")) {
+            result.pluginVersion = require(TokenKind::string, "версия плагина в кавычках").text;
+            if (!result.plugin || result.pluginVersion.empty() || result.pluginVersion.size() > 64
+                || result.pluginVersion.find_first_of("\n\t") != std::string::npos)
+                fail("версия плагина длиной от 1 до 64 байт");
+            line();
+        }
         while (!match("конец")) result.handlers.push_back(handler());
         expect("класса");
         line();
@@ -32,6 +43,42 @@ public:
 private:
     std::vector<Token> tokens;
     std::size_t cursor = 0;
+    struct ServerPhrase { std::string_view verb, noun, method; unsigned args; };
+    static constexpr ServerPhrase phrases[] = {
+        {"получить", "игрока", "getPlayer", 0}, {"получить", "мир", "getWorld", 1},
+        {"получить", "миры", "getWorlds", 0}, {"получить", "игроков", "getOnlinePlayers", 0},
+        {"получить", "инвентарь", "getInventory", 0}, {"получить", "имя", "getName", 0},
+        {"получить", "блок", "getBlock", 0}, {"получить", "материал", "getType", 0},
+        {"получить", "размер", "size", 0}, {"установить", "время", "setTime", 1},
+        {"установить", "здоровье", "setHealth", 1}, {"разослать", "сообщение", "broadcastMessage", 1},
+        {"отправить", "сообщение", "sendMessage", 1}, {"отменить", "событие", "setCancelled", 0},
+        {"получить", "свойство", "get", 1}, {"записать", "свойство", "put", 2},
+        {"увеличить", "свойство", "increment", 1},
+        {"вызвать", "метод", "invoke", 1}, {"выдать", "предмет", "addItem", 1},
+    };
+
+    Term literal(const Token& origin, std::string value) {
+        return Term{{TokenKind::string, std::move(value), origin.position}, TermKind::atom, {}};
+    }
+
+    Term call(const Token& origin, std::string_view name, Term receiver, std::vector<Expression> args = {}) {
+        args.insert(args.begin(), Expression{{std::move(receiver)}});
+        return {{TokenKind::word, std::string(name), origin.position}, TermKind::method, std::move(args)};
+    }
+
+    Term builtin(const Token& origin, std::string_view name, std::vector<Expression> args = {}) {
+        return call(origin, name, Term{{TokenKind::word, "службы", origin.position}, TermKind::atom, {}}, std::move(args));
+    }
+
+    const ServerPhrase* phrase(std::size_t offset = 0) const {
+        if (cursor + offset + 1 >= tokens.size()) return nullptr;
+        const auto& verb = tokens[cursor + offset];
+        const auto& noun = tokens[cursor + offset + 1];
+        if (verb.kind != TokenKind::word || noun.kind != TokenKind::word) return nullptr;
+        for (const auto& entry : phrases)
+            if (verb.text == entry.verb && noun.text == entry.noun) return &entry;
+        return nullptr;
+    }
 
     const Token& current() const { return tokens[cursor]; }
     [[noreturn]] void fail(const std::string& expected) const {
@@ -85,6 +132,9 @@ private:
             result.name = require(TokenKind::string, "имя команды в кавычках");
             if (match("разрешение"))
                 result.permission = require(TokenKind::string, "разрешение в кавычках").text;
+        } else if (match("метод")) {
+            result.kind = HandlerKind::callback;
+            result.name = identifier();
         } else {
             result.name = current();
             expect("при");
@@ -94,14 +144,41 @@ private:
             else if (match("запросе")) {
                 result.kind = HandlerKind::request;
                 result.name = require(TokenKind::string, "HTTP-маршрут вида «GET /путь»");
+            } else if (match("вызове")) {
+                result.kind = HandlerKind::callback;
+                result.name = require(TokenKind::string, "имя обработчика Java");
             } else {
                 expect("событии");
-                expect("ВходИгрока");
+                if (match("ВходИгрока")) result.kind = HandlerKind::join;
+                else {
+                    result.kind = HandlerKind::event;
+                    if (current().kind == TokenKind::string) result.name = tokens[cursor++];
+                    else {
+                        result.name = require(TokenKind::word, "имя события");
+                        const auto& name = result.name.text;
+                        if (name == "ВходИгрока") result.name.text = "org.bukkit.event.player.PlayerJoinEvent";
+                        else if (name == "ВыходИгрока") result.name.text = "org.bukkit.event.player.PlayerQuitEvent";
+                        else if (name == "РазрушениеБлока") result.name.text = "org.bukkit.event.block.BlockBreakEvent";
+                        else if (name == "УстановкаБлока") result.name.text = "org.bukkit.event.block.BlockPlaceEvent";
+                        else throw Diagnostic(result.name.position, "GZ1002: неизвестное имя события.");
+                    }
+                }
                 expect("как");
-                result.kind = HandlerKind::join;
                 result.eventVariable = identifier().text;
+                if (result.kind == HandlerKind::event) {
+                    result.permission = match("приоритет") ? identifier().text : "NORMAL";
+                    static constexpr std::pair<std::string_view, std::string_view> priorities[] = {
+                        {"низший", "LOWEST"}, {"низкий", "LOW"}, {"обычный", "NORMAL"},
+                        {"высокий", "HIGH"}, {"высший", "HIGHEST"}, {"наблюдение", "MONITOR"}
+                    };
+                    for (const auto& [russian, api] : priorities) {
+                        if (result.permission == russian) { result.permission = api; break; }
+                    }
+                    result.permission += match("пропускатьОтменённые") ? ":1" : ":0";
+                }
             }
-            if (result.kind != HandlerKind::request) result.name.text.clear();
+            if (result.kind != HandlerKind::request && result.kind != HandlerKind::event
+                && result.kind != HandlerKind::callback) result.name.text.clear();
         }
         expect(":");
         line();
@@ -110,14 +187,14 @@ private:
         line();
         return result;
     }
-    Token term(const Handler& handler) {
+    Token atom(const Handler& handler) {
         if (match("-")) {
-            auto value = require(TokenKind::number, "целое число");
+            auto value = require(current().kind == TokenKind::decimal ? TokenKind::decimal : TokenKind::number, "число");
             value.text.insert(0, "-");
             return value;
         }
         const auto token = current();
-        if (token.kind == TokenKind::string || token.kind == TokenKind::number
+        if (token.kind == TokenKind::string || token.kind == TokenKind::number || token.kind == TokenKind::decimal
             || token.kind == TokenKind::word) {
             ++cursor;
             if (token.kind == TokenKind::word && token.text == "тело" && match("запроса"))
@@ -133,7 +210,7 @@ private:
                     return index;
                 }
             }
-            if (!handler.eventVariable.empty() && token.kind == TokenKind::word
+            if (handler.kind == HandlerKind::join && token.kind == TokenKind::word
                 && token.text == handler.eventVariable && match("получить")) {
                 expect("игрока");
                 return {TokenKind::punctuation, "игрок", token.position};
@@ -142,8 +219,121 @@ private:
         }
         fail("выражение");
     }
-    Statement statement(const Handler& handler) {
-        Statement result{StatementKind::define, current(), Type::infer, {}};
+    std::vector<Expression> arguments(const Handler& handler, unsigned depth) {
+        std::vector<Expression> args;
+        if (!match(")")) {
+            do {
+                if (args.size() == 32) fail("не более 32 аргументов");
+                args.push_back(expression(handler, depth + 1));
+            } while (match(","));
+            expect(")");
+        }
+        return args;
+    }
+    Term term(const Handler& handler, unsigned depth) {
+        if (depth > 48) fail("не более 48 вложенных выражений");
+        Term value{atom(handler), TermKind::atom, {}};
+        const auto origin = value.token;
+        if (origin.kind == TokenKind::word) {
+            if (origin.text == "число" && match("аргументов"))
+                value = builtin(origin, "countArguments", {Expression{{Term{{TokenKind::word, "аргументы", origin.position}, TermKind::atom, {}}}}});
+            else if (origin.text == "аргумент" && current().kind == TokenKind::number)
+                value = builtin(origin, "argument", {Expression{{Term{{TokenKind::word, "аргументы", origin.position}, TermKind::atom, {}}}},
+                    Expression{{Term{tokens[cursor++], TermKind::atom, {}}}}});
+            else if (origin.text == "создать" && match("объект"))
+                value = builtin(origin, "newObject", {Expression{{literal(origin, identifier().text)}}});
+            else if (origin.text == "текст" && match("из"))
+                value = builtin(origin, "text", {Expression{{term(handler, depth + 1)}}});
+            else if (origin.text == "материал" && current().kind == TokenKind::word)
+                value = builtin(origin, "material", {Expression{{literal(origin, identifier().text)}}});
+            else if (origin.text == "создать" && match("предмет"))
+                value = builtin(origin, "item", {Expression{{term(handler, depth + 1)}}});
+        }
+        if (value.token.kind == TokenKind::word && current().text == "(") {
+            const auto& name = value.token.text;
+            if (name == "классЯва") value.kind = TermKind::javaClass;
+            else if (name == "создатьЯва") value.kind = TermKind::construct;
+            else if (name == "обработчикЯва") value.kind = TermKind::proxy;
+            else if (name == "типЯва") value.kind = TermKind::cast;
+            if (value.kind != TermKind::atom) {
+                expect("(");
+                value.args = arguments(handler, depth);
+            }
+        }
+        unsigned chain = depth;
+        for (;;) {
+            Term next{current(), TermKind::atom, {}};
+            if (match(".")) {
+                next.token = require(TokenKind::word, "имя метода или поля Java");
+                next.kind = match("(") ? TermKind::method : TermKind::field;
+                if (next.kind == TermKind::method) next.args = arguments(handler, chain);
+            } else if (match("[")) {
+                next.kind = TermKind::index;
+                next.args.push_back(expression(handler, chain + 1));
+                expect("]");
+            } else if (const auto* action = phrase()) {
+                cursor += 2;
+                std::vector<Expression> args;
+                for (unsigned i = 0; i < action->args; ++i) {
+                    if (i > 0) expect("значение");
+                    if (action->method == "invoke") args.push_back(Expression{{literal(origin, identifier().text)}});
+                    else args.push_back(Expression{{term(handler, chain + 1)}});
+                }
+                if (action->method == "invoke" && match("с")) {
+                    do {
+                        if (args.size() == 32) fail("не более 31 аргумента метода");
+                        args.push_back(Expression{{term(handler, chain + 1)}});
+                    } while (match(","));
+                }
+                if (action->method == "setCancelled")
+                    args.push_back(Expression{{Term{{TokenKind::word, "истина", origin.position}, TermKind::atom, {}}}});
+                next = call(origin, action->method, std::move(value), std::move(args));
+                value = std::move(next);
+                if (++chain > 48) fail("не более 48 вложенных выражений");
+                continue;
+            } else break;
+            if (++chain > 48) fail("не более 48 вложенных выражений");
+            Expression receiver;
+            receiver.terms.push_back(std::move(value));
+            next.args.insert(next.args.begin(), std::move(receiver));
+            value = std::move(next);
+        }
+        return value;
+    }
+    Expression expression(const Handler& handler, unsigned depth = 0) {
+        if (depth > 48) fail("не более 48 вложенных выражений");
+        Expression result;
+        do { result.terms.push_back(term(handler, depth)); } while (match("плюс") || match("+"));
+        if (match("равно")) {
+            std::vector<Expression> args;
+            args.push_back(std::move(result));
+            args.push_back(expression(handler, depth + 1));
+            const auto origin = args.front().terms.front().token;
+            return Expression{{builtin(origin, "equal", std::move(args))}};
+        }
+        return result;
+    }
+    Statement statement(const Handler& handler, unsigned depth = 0) {
+        Statement result{StatementKind::define, current(), Type::infer, {}, 0, {}, {}};
+        if (match("если")) {
+            if (depth == 32) fail("не более 32 вложенных условий");
+            result.kind = StatementKind::condition;
+            result.expression = expression(handler);
+            expect(":");
+            line();
+            while (current().kind != TokenKind::word || (current().text != "конец" && current().text != "иначе"))
+                result.yes.push_back(statement(handler, depth + 1));
+            if (match("иначе")) {
+                expect(":");
+                line();
+                while (current().kind != TokenKind::word || current().text != "конец")
+                    result.no.push_back(statement(handler, depth + 1));
+            }
+            expect("конец");
+            expect("если");
+            line();
+            return result;
+        }
         if (current().kind == TokenKind::word && current().text == "отправитель"
             && tokens[cursor + 1].kind == TokenKind::word && tokens[cursor + 1].text == "телепортироваться") {
             result.name = identifier();
@@ -158,12 +348,24 @@ private:
             expect("в");
             expect("радиусе");
             result.kind = StatementKind::randomTeleport;
-        } else if (current().kind == TokenKind::word && tokens[cursor + 1].kind == TokenKind::word
-            && tokens[cursor + 1].text == "отправить") {
+        } else if (current().kind == TokenKind::word && cursor + 2 < tokens.size()
+            && tokens[cursor + 1].text == "отправить" && tokens[cursor + 2].text == "сообщение") {
             result.kind = StatementKind::send;
             result.name = identifier();
             expect("отправить");
             expect("сообщение");
+        } else if (match("запланировать")) {
+            auto name = identifier();
+            expect("через");
+            auto time = expression(handler);
+            expect("тиков");
+            result.kind = StatementKind::evaluate;
+            result.expression.terms.push_back(builtin(result.name, "schedule",
+                {Expression{{literal(name, name.text)}}, std::move(time)}));
+            line();
+            return result;
+        } else if (current().kind == TokenKind::word && phrase(1)) {
+            result.kind = StatementKind::evaluate;
         } else if (match("пусть")) result.name = identifier();
         else if (match("строка")) { result.type = Type::string; result.name = identifier(); }
         else if (match("целое")) { result.type = Type::integer; result.name = identifier(); }
@@ -172,6 +374,8 @@ private:
         else if (match("журнал")) { expect("вывести"); result.kind = StatementKind::log; }
         else if (match("вывести")) result.kind = StatementKind::log;
         else if (match("напечатать")) result.kind = StatementKind::print;
+        else if (match("выполнить")) result.kind = StatementKind::evaluate;
+        else if (match("вернуть")) result.kind = StatementKind::result;
         else if (match("завершить")) {
             result.kind = StatementKind::exit;
             expect("с");
@@ -198,7 +402,7 @@ private:
         }
         else fail("объявление или действие");
         if (result.kind == StatementKind::define) expect("=");
-        do { result.expression.terms.push_back(term(handler)); } while (match("плюс") || match("+"));
+        result.expression = expression(handler);
         line();
         return result;
     }

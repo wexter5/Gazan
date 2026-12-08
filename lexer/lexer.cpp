@@ -35,8 +35,15 @@ public:
             } else if (letter(point) || digit(point)) {
                 const auto kind = letter(point) ? TokenKind::word : TokenKind::number;
                 while (digit(peek()) || (kind == TokenKind::word && letter(peek()))) take();
-                tokens.push_back({kind, std::string(source.substr(start, offset - start)), where});
-            } else if (point < 128 && std::string_view(":.=+-").find(static_cast<char>(point)) != std::string_view::npos) {
+                auto numberKind = kind;
+                if (kind == TokenKind::number && peek() == U'.' &&
+                    offset + 1 < source.size() && digit(source[offset + 1])) {
+                    take();
+                    while (digit(peek())) take();
+                    numberKind = TokenKind::decimal;
+                }
+                tokens.push_back({numberKind, std::string(source.substr(start, offset - start)), where});
+            } else if (point < 128 && std::string_view(":.=+-(),[]").find(static_cast<char>(point)) != std::string_view::npos) {
                 tokens.push_back({TokenKind::punctuation, std::string(1, static_cast<char>(point)), where});
             } else {
                 throw Diagnostic(where, "GZ1001: неожиданный символ.");

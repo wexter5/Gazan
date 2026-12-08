@@ -2,11 +2,11 @@ plugins {
     id 'java'
 }
 
-version = '0.4.0'
+version = '0.6.0'
 
 repositories {
     mavenCentral()
-    maven { url = uri('https://repo.papermc.io/repository/maven-public/') }
+    maven { url = uri('https://hub.spigotmc.org/nexus/content/repositories/snapshots/') }
 }
 
 dependencies {
@@ -14,7 +14,7 @@ dependencies {
     if (localPaper.isPresent()) {
         compileOnly fileTree(localPaper.get()) { include '**/*.jar' }
     } else {
-        compileOnly 'io.papermc.paper:paper-api:1.21.4-R0.1-SNAPSHOT'
+        compileOnly 'org.spigotmc:spigot-api:1.21.4-R0.1-SNAPSHOT'
     }
 }
 

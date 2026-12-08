@@ -10,10 +10,12 @@ import org.bukkit.event.player.PlayerTeleportEvent;
 import org.bukkit.plugin.java.JavaPlugin;
 import org.bukkit.scheduler.BukkitTask;
 
+import java.lang.reflect.Method;
 import java.util.EnumSet;
 import java.util.HashMap;
 import java.util.Map;
 import java.util.UUID;
+import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ThreadLocalRandom;
 import java.util.concurrent.TimeUnit;
 import java.util.logging.Level;
@@ -22,6 +24,7 @@ final class TravelService {
     private static final long COOLDOWN = TimeUnit.SECONDS.toNanos(30);
     private static final int MAX_REQUESTS = 4;
     private static final int ATTEMPTS = 16;
+    private static final Method ASYNC_CHUNK = asyncChunkMethod();
     private static final EnumSet<Material> HAZARDS = EnumSet.of(
         Material.LAVA, Material.FIRE, Material.SOUL_FIRE, Material.MAGMA_BLOCK, Material.CACTUS,
         Material.CAMPFIRE, Material.SOUL_CAMPFIRE, Material.POWDER_SNOW, Material.SWEET_BERRY_BUSH,
@@ -173,9 +176,7 @@ final class TravelService {
     }
 
     private void load(Request request, Location location, Runnable onLoaded) {
-        World world = location.getWorld();
-        world.getChunkAtAsync(location).whenComplete((chunk, error) -> {
-            // Paper completes chunk futures on the server thread.
+        chunk(location).whenComplete((chunk, error) -> {
             if (active.get(request.player.getUniqueId()) != request) return;
             if (!request.player.isOnline() || request.player.isDead() || request.player.getWorld() != request.origin) {
                 finish(request, null);
@@ -194,9 +195,37 @@ final class TravelService {
         });
     }
 
+    private static Method asyncChunkMethod() {
+        try {
+            return World.class.getMethod("getChunkAtAsync", Location.class);
+        } catch (NoSuchMethodException absentOnSpigot) {
+            return null;
+        }
+    }
+
+    private CompletableFuture<?> chunk(Location location) {
+        if (ASYNC_CHUNK != null) {
+            try {
+                return (CompletableFuture<?>) ASYNC_CHUNK.invoke(location.getWorld(), location);
+            } catch (ReflectiveOperationException error) {
+                return CompletableFuture.failedFuture(error);
+            }
+        }
+        var result = new CompletableFuture<org.bukkit.Chunk>();
+        plugin.getServer().getScheduler().runTask(plugin, () -> {
+            try {
+                result.complete(location.getChunk());
+            } catch (RuntimeException error) {
+                result.completeExceptionally(error);
+            }
+        });
+        return result;
+    }
+
     private void teleport(Request request, Location destination, String success) {
-        destination.setYaw(request.player.getYaw());
-        destination.setPitch(request.player.getPitch());
+        var from = request.player.getLocation();
+        destination.setYaw(from.getYaw());
+        destination.setPitch(from.getPitch());
         if (destination.getWorld().getWorldBorder().isInside(destination)
             && request.player.teleport(destination, PlayerTeleportEvent.TeleportCause.PLUGIN)) {
             request.player.setFallDistance(0);

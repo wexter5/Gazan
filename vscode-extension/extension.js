@@ -18,7 +18,13 @@ const terms = [
     'отправитель', 'отправить', 'сообщение', 'получить', 'игрока',
     'телепортироваться', 'случайно', 'спавн', 'радиусе', 'запросе', 'ответить', 'тело',
     'запроса', 'спросить', 'модель', 'запросом', 'текст', 'html', 'жсон',
-    'запуске', 'напечатать', 'читать', 'аргумент', 'аргументов', 'завершить'
+    'запуске', 'напечатать', 'читать', 'аргумент', 'аргументов', 'завершить',
+    'если', 'иначе', 'выполнить', 'вернуть', 'вызове', 'приоритет', 'пропускатьОтменённые',
+    'сервер', 'плагин', 'состояние', 'вызвавший', 'аргументы', 'событие', 'методЯва',
+    'ничего', 'классЯва', 'создатьЯва', 'обработчикЯва', 'типЯва',
+    'версия', 'метод', 'этот', 'создать', 'объект', 'вызвать', 'свойство',
+    'записать', 'увеличить', 'запланировать', 'через', 'тиков', 'равно',
+    'установить', 'отменить', 'разослать', 'выдать', 'ВыходИгрока', 'РазрушениеБлока', 'УстановкаБлока'
 ];
 const types = ['строка', 'целое', 'логическое', 'Игрок', 'Плагин', 'ВходИгрока'];
 
@@ -98,11 +104,25 @@ async function checkSource(context, document, signal) {
     // Preserve the basename because Gazan checks it against the class name.
     const directory = await fs.mkdtemp(path.join(os.tmpdir(), 'gazan-'));
     const snapshot = path.join(directory, path.basename(document.fileName));
+    const siblings = new Set([snapshot]);
     try {
         await fs.writeFile(snapshot, source, { encoding: 'utf8', mode: 0o600 });
+        for (const [, name] of source.matchAll(/^\s*подключить[ \t]+класс[ \t]+([A-Za-zА-Яа-яЁё_][A-Za-zА-Яа-яЁё_0-9]*)/gmu)) {
+            const fileName = name + '.gaz';
+            const original = path.join(path.dirname(document.fileName), fileName);
+            const copy = path.join(directory, fileName);
+            if (siblings.has(copy)) continue;
+            siblings.add(copy);
+            try {
+                const info = await fs.stat(original);
+                if (info.isFile() && info.size <= maxSourceBytes) await fs.copyFile(original, copy);
+            } catch (error) {
+                if (error.code !== 'ENOENT') throw error;
+            }
+        }
         return await invoke(context, 'check', snapshot, signal);
     } finally {
-        await fs.unlink(snapshot).catch(() => {});
+        await Promise.all([...siblings].map(file => fs.unlink(file).catch(() => {})));
         await fs.rmdir(directory).catch(() => {});
     }
 }

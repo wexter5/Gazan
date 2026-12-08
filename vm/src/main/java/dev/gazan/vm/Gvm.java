@@ -11,8 +11,8 @@ import java.util.function.Consumer;
 public final class Gvm {
     private static final int MAX_FILE = 1024 * 1024;
 
-    public enum Kind { ENABLE, DISABLE, COMMAND, JOIN, REQUEST, MAIN }
-    private enum Type { STRING, INTEGER, BOOLEAN, RECIPIENT }
+    public enum Kind { ENABLE, DISABLE, COMMAND, JOIN, REQUEST, MAIN, EVENT, CALLBACK }
+    private enum Type { STRING, INTEGER, BOOLEAN, RECIPIENT, JAVA }
 
     private record Instruction(int opcode, int argument, int line) {}
 
@@ -56,8 +56,23 @@ public final class Gvm {
         void exitCode(int code);
     }
 
+    public interface JavaAccess {
+        Object context(int index);
+        Object type(Object name);
+        Object construct(Object type, Object[] arguments);
+        Object proxy(Object type, Object handler);
+        Object cast(Object type, Object value);
+        Object call(Object target, String method, Object[] arguments);
+        Object field(Object target, String name);
+        Object index(Object target, Object key);
+        Object value(Object value);
+    }
+
     public record Host(Consumer<String> log, Consumer<String> recipient, Travel travel, Request request,
-                       Terminal terminal) {
+                       Terminal terminal, JavaAccess javaAccess) {
+        public Host(Consumer<String> log, Consumer<String> recipient, Travel travel, Request request, Terminal terminal) {
+            this(log, recipient, travel, request, terminal, null);
+        }
         public Host(Consumer<String> log, Consumer<String> recipient, Travel travel, Request request) {
             this(log, recipient, travel, request, null);
         }
@@ -72,16 +87,19 @@ public final class Gvm {
     }
 
     private final String name;
+    private final String pluginVersion;
     private final List<String> constants;
     private final List<Handler> handlers;
 
-    private Gvm(String name, List<String> constants, List<Handler> handlers) {
+    private Gvm(String name, String pluginVersion, List<String> constants, List<Handler> handlers) {
         this.name = name;
+        this.pluginVersion = pluginVersion;
         this.constants = List.copyOf(constants);
         this.handlers = List.copyOf(handlers);
     }
 
     public String name() { return name; }
+    public String pluginVersion() { return pluginVersion; }
     public List<Handler> handlers() { return handlers; }
 
     public static Gvm load(Path path) throws IOException {
@@ -96,10 +114,13 @@ public final class Gvm {
         try (var in = new DataInputStream(new ByteArrayInputStream(bytes))) {
             if (in.readInt() != 0x47415A43) throw invalid();
             int version = in.readUnsignedShort();
-            if (version < 1 || version > 4) throw invalid();
+            if (version < 1 || version > 6) throw invalid();
             String name = string(in);
             if (name.isEmpty()) throw invalid();
             string(in); // Пакет.
+            String pluginVersion = version >= 6 ? string(in) : "";
+            if (pluginVersion.getBytes(StandardCharsets.UTF_8).length > 64
+                || pluginVersion.indexOf('\n') >= 0 || pluginVersion.indexOf('\t') >= 0) throw invalid();
             table(in, 32); // Импорты.
             List<String> constants = table(in, 4096);
             int count = limited(in, 128);
@@ -107,7 +128,7 @@ public final class Gvm {
             var seen = new HashSet<String>();
             for (int i = 0; i < count; i++) {
                 int tag = in.readUnsignedByte();
-                if (tag > (version >= 4 ? 5 : version >= 3 ? 4 : 3)) throw invalid();
+                if (tag > (version >= 5 ? 7 : version >= 4 ? 5 : version >= 3 ? 4 : 3)) throw invalid();
                 Kind kind = Kind.values()[tag];
                 String label = string(in);
                 String permission = string(in);
@@ -118,6 +139,13 @@ public final class Gvm {
                 } else if (kind == Kind.REQUEST) {
                     if (!label.matches("(GET|POST) /[A-Za-z0-9/_.-]{0,239}") || !permission.isEmpty())
                         throw invalid();
+                } else if (kind == Kind.EVENT) {
+                    if (!javaName(label) || !permission.matches("(LOWEST|LOW|NORMAL|HIGH|HIGHEST|MONITOR):[01]"))
+                        throw invalid();
+                } else if (kind == Kind.CALLBACK) {
+                    if ((!label.matches("[a-zа-яё0-9_-]{1,32}")
+                         && !(label.length() <= 240 && label.matches("[a-zA-Zа-яА-ЯёЁ_][a-zA-Zа-яА-ЯёЁ_0-9]*\\.[a-zA-Zа-яА-ЯёЁ_][a-zA-Zа-яА-ЯёЁ_0-9]*")))
+                        || !permission.isEmpty()) throw invalid();
                 } else if (!label.isEmpty() || !permission.isEmpty()) {
                     throw invalid();
                 }
@@ -132,7 +160,7 @@ public final class Gvm {
                 handlers.add(handler);
             }
             if (in.read() != -1) throw invalid();
-            return new Gvm(name, constants, handlers);
+            return new Gvm(name, pluginVersion, constants, handlers);
         } catch (EOFException error) {
             throw invalid();
         }
@@ -172,6 +200,20 @@ public final class Gvm {
         return stack.pop();
     }
 
+    private static boolean javaName(String name) {
+        return name.length() <= 240 && name.matches("[a-zA-Z_$][a-zA-Z0-9_$]*(\\.[a-zA-Z_$][a-zA-Z0-9_$]*)*");
+    }
+
+    private static void javaValue(Deque<Type> stack) throws IOException {
+        if (pop(stack) == Type.RECIPIENT) throw invalid();
+    }
+
+    private static void merge(Type[] into, Type[] from) {
+        for (int i = 0; i < into.length; i++) {
+            if (into[i] != from[i]) into[i] = null;
+        }
+    }
+
     private static void verify(Handler handler, List<String> constants, int version) throws IOException {
         var stack = new ArrayDeque<Type>();
         var locals = new Type[handler.localCount];
@@ -180,11 +222,20 @@ public final class Gvm {
 
         boolean hasTeleport = false;
         boolean hasReply = false;
+        var incoming = new HashMap<Integer, Type[]>();
         for (int i = 0; i < code.size(); i++) {
+            var branch = incoming.get(i);
+            if (branch != null) {
+                if (!stack.isEmpty()) throw invalid();
+                merge(locals, branch);
+            }
             var instruction = code.get(i);
             int op = instruction.opcode;
             int n = instruction.argument;
-            if (instruction.line <= 0 || (op >= 6 && op != 14 && op != 15 && op != 17 && n != 0)) throw invalid();
+            if (instruction.line <= 0 || (op >= 6 && op <= 20 && op != 14 && op != 15 && op != 17 && n != 0))
+                throw invalid();
+            if (op >= 21 && (version < 5 || handler.kind == Kind.MAIN || handler.kind == Kind.REQUEST))
+                throw invalid();
             switch (op) {
                 case 1 -> {
                     if (n < 0 || n >= constants.size()) throw invalid();
@@ -209,15 +260,21 @@ public final class Gvm {
                 }
                 case 7 -> {
                     Type right = pop(stack);
-                    if (pop(stack) != right || (right != Type.STRING && right != Type.INTEGER))
+                    Type left = pop(stack);
+                    if (version >= 6 && (left == Type.JAVA || right == Type.JAVA)) {
+                        if (left == Type.RECIPIENT || right == Type.RECIPIENT) throw invalid();
+                        stack.push(Type.JAVA);
+                    } else {
+                        if (left != right || (right != Type.STRING && right != Type.INTEGER))
+                            throw invalid();
+                        stack.push(right);
+                    }
+                }
+                case 8, 9 -> {
+                    Type message = pop(stack);
+                    if (message != Type.STRING && (version < 5 || message != Type.JAVA))
                         throw invalid();
-                    stack.push(right);
-                }
-                case 8 -> {
-                    if (pop(stack) != Type.STRING) throw invalid();
-                }
-                case 9 -> {
-                    if (pop(stack) != Type.STRING || pop(stack) != Type.RECIPIENT) throw invalid();
+                    if (op == 9 && pop(stack) != Type.RECIPIENT) throw invalid();
                 }
                 case 11, 12 -> {
                     if (version < 2 || handler.kind != Kind.COMMAND || hasTeleport) throw invalid();
@@ -253,6 +310,52 @@ public final class Gvm {
                         }
                     }
                 }
+                case 21, 23, 24, 27 -> {
+                    if (n != 0) throw invalid();
+                    javaValue(stack);
+                    if (op != 21) javaValue(stack);
+                    stack.push(Type.JAVA);
+                }
+                case 22, 25, 26 -> {
+                    int count = op == 26 ? 0 : n & 255;
+                    int name = op == 25 ? n >>> 8 : n;
+                    if (count > 32 || (op == 22 && n != count) || (op != 22 &&
+                        (name < 0 || name >= constants.size() || !javaName(constants.get(name))
+                            || constants.get(name).contains(".")))) throw invalid();
+                    for (int arg = 0; arg <= count; arg++) javaValue(stack);
+                    stack.push(Type.JAVA);
+                }
+                case 28 -> {
+                    if (n < 0 || n > (version >= 6 ? 8 : 6) || (n == 3 && handler.kind != Kind.COMMAND)
+                        || (n == 4 && handler.kind != Kind.COMMAND && handler.kind != Kind.CALLBACK)
+                        || (n == 5 && handler.kind != Kind.EVENT)
+                        || (n >= 6 && n != 7 && handler.kind != Kind.CALLBACK)) throw invalid();
+                    stack.push(Type.JAVA);
+                }
+                case 29 -> {
+                    if (n != 0) throw invalid();
+                    stack.push(Type.JAVA);
+                }
+                case 30 -> {
+                    if (n < 0 || n >= constants.size() || constants.get(n).length() > 350
+                        || !constants.get(n).matches("-?[0-9]+\\.[0-9]+")
+                        || !Double.isFinite(Double.parseDouble(constants.get(n)))) throw invalid();
+                    stack.push(Type.JAVA);
+                }
+                case 31, 32 -> {
+                    if (n != 0 || (op == 32 && handler.kind != Kind.CALLBACK)) throw invalid();
+                    javaValue(stack);
+                    if (!stack.isEmpty()) throw invalid();
+                }
+                case 33, 34 -> {
+                    if (op == 33) {
+                        var type = pop(stack);
+                        if (type != Type.BOOLEAN && type != Type.JAVA) throw invalid();
+                    }
+                    if (!stack.isEmpty() || n <= i || n >= code.size()) throw invalid();
+                    var previous = incoming.putIfAbsent(n, locals.clone());
+                    if (previous != null) merge(previous, locals);
+                }
                 case 10 -> {
                     if (!stack.isEmpty() || i != code.size() - 1) throw invalid();
                 }
@@ -264,60 +367,113 @@ public final class Gvm {
     }
 
     public void execute(Handler handler, Host host) {
+        executeResult(handler, host);
+    }
+
+    public Object executeResult(Handler handler, Host host) {
         if (!handlers.contains(handler)) throw new IllegalArgumentException("Чужой обработчик.");
         var locals = new Object[handler.localCount];
-        var stack = new ArrayDeque<Object>();
+        var stack = new ArrayList<Object>(16);
         int output = 0;
-        for (var instruction : handler.instructions) {
+        for (int pc = 0; pc < handler.instructions.size(); pc++) {
+            var instruction = handler.instructions.get(pc);
             int n = instruction.argument;
             try {
                 switch (instruction.opcode) {
-                    case 1 -> stack.push(constants.get(n));
-                    case 2 -> stack.push(n);
-                    case 3 -> stack.push(n != 0);
-                    case 4 -> stack.push(locals[n]);
-                    case 5 -> locals[n] = stack.pop();
-                    case 6 -> stack.push(Objects.requireNonNull(host.recipient(), "Нет получателя."));
+                    case 1 -> stack.add(constants.get(n));
+                    case 2 -> stack.add(n);
+                    case 3 -> stack.add(n != 0);
+                    case 4 -> stack.add(locals[n]);
+                    case 5 -> locals[n] = stack.removeLast();
+                    case 6 -> stack.add(Objects.requireNonNull(host.recipient(), "Нет получателя."));
                     case 7 -> {
-                        Object right = stack.pop();
-                        Object left = stack.pop();
+                        Object right = stack.removeLast();
+                        Object left = stack.removeLast();
+                        if (host.javaAccess() != null) {
+                            left = host.javaAccess().value(left);
+                            right = host.javaAccess().value(right);
+                        }
                         if (left instanceof String prefix) {
                             String suffix = (String) right;
                             if (prefix.length() + suffix.length() > 8192)
                                 throw new IllegalStateException("Строка превышает 8192 единицы UTF-16.");
-                            stack.push(prefix + suffix);
+                            stack.add(prefix + suffix);
                         } else {
-                            stack.push(Math.addExact((Integer) left, (Integer) right));
+                            stack.add(Math.addExact((Integer) left, (Integer) right));
                         }
                     }
                     case 8, 9 -> {
-                        String message = (String) stack.pop();
+                        Object value = stack.removeLast();
+                        if (host.javaAccess() != null) value = host.javaAccess().value(value);
+                        String message = (String) value;
                         if (++output > 64) throw new IllegalStateException("Исчерпан лимит сообщений.");
                         if (instruction.opcode == 8) host.log().accept(message);
-                        else send(stack.pop(), message);
+                        else send(stack.removeLast(), message);
                     }
-                    case 10 -> { return; }
+                    case 10 -> { return null; }
                     case 11 -> travel(host).spawn();
-                    case 12 -> travel(host).random((Integer) stack.pop());
-                    case 13 -> stack.push(host.request().body());
-                    case 14 -> host.request().reply(n >>> 8, n & 255, (String) stack.pop());
-                    case 15 -> host.request().ask(constants.get(n), (String) stack.pop());
-                    case 16 -> stack.push(host.terminal().count());
-                    case 17 -> stack.push(host.terminal().argument(n));
-                    case 18 -> stack.push(host.terminal().readLine());
+                    case 12 -> travel(host).random((Integer) stack.removeLast());
+                    case 13 -> stack.add(host.request().body());
+                    case 14 -> host.request().reply(n >>> 8, n & 255, (String) stack.removeLast());
+                    case 15 -> host.request().ask(constants.get(n), (String) stack.removeLast());
+                    case 16 -> stack.add(host.terminal().count());
+                    case 17 -> stack.add(host.terminal().argument(n));
+                    case 18 -> stack.add(host.terminal().readLine());
                     case 19 -> {
-                        Object value = stack.pop();
+                        Object value = stack.removeLast();
                         host.terminal().print(value instanceof Boolean bit ? (bit ? "истина" : "ложь") : value.toString());
                     }
-                    case 20 -> host.terminal().exitCode((Integer) stack.pop());
+                    case 20 -> host.terminal().exitCode((Integer) stack.removeLast());
+                    case 21 -> stack.add(java(host).type(stack.removeLast()));
+                    case 22 -> {
+                        var args = arguments(stack, n);
+                        stack.add(java(host).construct(stack.removeLast(), args));
+                    }
+                    case 23, 24, 27 -> {
+                        Object right = stack.removeLast();
+                        Object left = stack.removeLast();
+                        var access = java(host);
+                        stack.add(switch (instruction.opcode) {
+                            case 23 -> access.proxy(left, right);
+                            case 24 -> access.cast(left, right);
+                            default -> access.index(left, right);
+                        });
+                    }
+                    case 25 -> {
+                        var args = arguments(stack, n & 255);
+                        stack.add(java(host).call(stack.removeLast(), constants.get(n >>> 8), args));
+                    }
+                    case 26 -> stack.add(java(host).field(stack.removeLast(), constants.get(n)));
+                    case 28 -> stack.add(java(host).context(n));
+                    case 29 -> stack.add(null);
+                    case 30 -> stack.add(Double.parseDouble(constants.get(n)));
+                    case 31 -> stack.removeLast();
+                    case 32 -> { return java(host).value(stack.removeLast()); }
+                    case 33 -> {
+                        Object condition = java(host).value(stack.removeLast());
+                        if (!(condition instanceof Boolean bit)) throw new IllegalStateException("Условие должно быть логическим.");
+                        if (!bit) pc = n - 1;
+                    }
+                    case 34 -> pc = n - 1;
                     default -> throw new AssertionError();
                 }
             } catch (RuntimeException error) {
                 throw new IllegalStateException(name + ":" + instruction.line + ": " + error.getMessage(), error);
             }
         }
+        throw new AssertionError();
     }
 
+    private static Object[] arguments(ArrayList<Object> stack, int count) {
+        var args = new Object[count];
+        for (int i = count - 1; i >= 0; i--) args[i] = stack.removeLast();
+        return args;
+    }
+
+    private static JavaAccess java(Host host) {
+        if (host.javaAccess() == null) throw new IllegalStateException("Доступ к Java требует сервера Minecraft.");
+        return host.javaAccess();
+    }
     private static Travel travel(Host host) {
         if (host.travel() == null) throw new IllegalStateException("Телепортация доступна только на сервере.");
         return host.travel();
