@@ -1,0 +1,22 @@
+открытый класс ВебСайт:
+    при включении:
+        журнал вывести "Веб-приложение запущено."
+    конец
+
+    при запросе "GET /":
+        ответить 200 html "<!doctype html><html lang='ru'><meta charset='utf-8'><meta name='viewport' content='width=device-width, initial-scale=1'><title>Gazan</title><style>body{max-width:42rem;margin:10vh auto;padding:0 1.5rem;font:1rem/1.6 system-ui;color:#162338;background:#eff5ff}a{color:#184ea3}code{background:#dce7f8;padding:.15rem .35rem}</style><main><h1>Веб-приложение на Gazan</h1><p>Этот HTML отправляет обработчик GET в файле <code>ВебСайт.gaz</code>.</p><p><a href='/api/status'>Открыть JSON-ответ</a></p></main></html>"
+    конец
+
+    при запросе "GET /api/status":
+        ответить 200 жсон "{\"язык\":\"Gazan\",\"готово\":true}"
+    конец
+
+    при запросе "POST /api/echo":
+        пусть текстЗапроса = тело запроса
+        ответить 200 текст "Получено: " плюс текстЗапроса
+    конец
+
+    при запросе "POST /api/ai":
+        спросить модель "llama3.2" с запросом тело запроса
+    конец
+конец класса

@@ -1,0 +1,6 @@
+/build/
+/.gradle/
+/minecraft-loader/build/
+/minecraft-loader/.gradle/
+*.gazc
+*.vsix

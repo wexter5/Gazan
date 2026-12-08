@@ -1,0 +1,26 @@
+{
+  "comments": {
+    "lineComment": "#"
+  },
+  "wordPattern": "[А-Яа-яЁёA-Za-z_][А-Яа-яЁёA-Za-z0-9_]*|[0-9]+",
+  "autoClosingPairs": [
+    {
+      "open": "\"",
+      "close": "\"",
+      "notIn": [
+        "string",
+        "comment"
+      ]
+    }
+  ],
+  "surroundingPairs": [
+    [
+      "\"",
+      "\""
+    ]
+  ],
+  "indentationRules": {
+    "increaseIndentPattern": "^\\s*(?:(?:открытый\\s+)?класс\\s+|команда\\s+|при\\s+).+?:\\s*(?:(?:#|//).*)?$",
+    "decreaseIndentPattern": "^\\s*конец(?![А-Яа-яЁёA-Za-z0-9_]).*$"
+  }
+}

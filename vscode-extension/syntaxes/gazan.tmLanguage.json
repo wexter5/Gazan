@@ -1,0 +1,64 @@
+{
+  "$schema": "https://raw.githubusercontent.com/martinring/tmlanguage/master/tmlanguage.json",
+  "name": "Gazan",
+  "scopeName": "source.gazan",
+  "patterns": [
+    {
+      "name": "comment.line.gazan",
+      "match": "(?:#|//).*$"
+    },
+    {
+      "name": "string.quoted.double.gazan",
+      "begin": "\"",
+      "end": "\"|$",
+      "patterns": [
+        {
+          "name": "constant.character.escape.gazan",
+          "match": "\\\\[nt\"\\\\]"
+        }
+      ]
+    },
+    {
+      "match": "^\\s*(?:(открытый)\\s+)?(класс)\\s+([А-Яа-яЁёA-Za-z_][А-Яа-яЁёA-Za-z0-9_]*)",
+      "captures": {
+        "1": {
+          "name": "storage.modifier.gazan"
+        },
+        "2": {
+          "name": "storage.type.gazan"
+        },
+        "3": {
+          "name": "entity.name.type.class.gazan"
+        }
+      }
+    },
+    {
+      "name": "constant.language.gazan",
+      "match": "(?<![А-Яа-яЁёA-Za-z0-9_])(?:истина|ложь)(?![А-Яа-яЁёA-Za-z0-9_])"
+    },
+    {
+      "name": "support.type.gazan",
+      "match": "(?<![А-Яа-яЁёA-Za-z0-9_])(?:строка|целое|логическое|Игрок|Плагин|ВходИгрока)(?![А-Яа-яЁёA-Za-z0-9_])"
+    },
+    {
+      "name": "variable.language.gazan",
+      "match": "(?<![А-Яа-яЁёA-Za-z0-9_])(?:отправитель|журнал)(?![А-Яа-яЁёA-Za-z0-9_])"
+    },
+    {
+      "name": "keyword.control.gazan",
+      "match": "(?<![А-Яа-яЁёA-Za-z0-9_])(?:открытый|класс|наследует|конец|класса|при|включении|выключении|событии|как|команда|команды|пусть|вывести|отправить|сообщение|получить|игрока|телепортироваться|на|спавн|случайно|в|радиусе|запросе|ответить|тело|запроса|спросить|модель|запросом|текст|html|жсон|запуске|напечатать|читать|аргумент|аргументов|завершить|кодом|строку)(?![А-Яа-яЁёA-Za-z0-9_])"
+    },
+    {
+      "name": "keyword.control.import.gazan",
+      "match": "(?<![А-Яа-яЁёA-Za-z0-9_])(?:пакет|подключить)(?![А-Яа-яЁёA-Za-z0-9_])"
+    },
+    {
+      "name": "keyword.operator.gazan",
+      "match": "(?<![А-Яа-яЁёA-Za-z0-9_])(?:плюс)(?![А-Яа-яЁёA-Za-z0-9_])|[=+\\-]"
+    },
+    {
+      "name": "constant.numeric.gazan",
+      "match": "(?<![А-Яа-яЁёA-Za-z0-9_])(?:[0-9]+)(?![А-Яа-яЁёA-Za-z0-9_])"
+    }
+  ]
+}

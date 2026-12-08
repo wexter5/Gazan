@@ -1,0 +1,93 @@
+#pragma once
+
+#include <cstdint>
+#include <filesystem>
+#include <istream>
+#include <ostream>
+#include <stdexcept>
+#include <string>
+#include <string_view>
+#include <vector>
+
+namespace gazan {
+struct Position {
+    std::uint32_t line = 1;
+    std::uint32_t column = 1;
+};
+
+struct Diagnostic : std::runtime_error {
+    Position position;
+    Diagnostic(Position where, const std::string& message)
+        : std::runtime_error(message), position(where) {}
+};
+
+enum class TokenKind { word, string, number, punctuation, requestBody, argumentCount, argument, input, newline, end };
+struct Token {
+    TokenKind kind;
+    std::string text;
+    Position position;
+};
+
+std::vector<Token> lex(const std::string& source);
+
+enum class Type { infer, string, integer, boolean, player };
+enum class HandlerKind : std::uint8_t { enable, disable, command, join, request, main };
+enum class StatementKind { define, log, send, spawn, randomTeleport, reply, modelReply, print, exit };
+struct Expression {
+    std::vector<Token> terms; // Terms joined by «плюс» or '+'.
+};
+struct Statement {
+    StatementKind kind;
+    Token name;
+    Type type;
+    Expression expression;
+    std::uint32_t operand = 0;
+};
+struct Handler {
+    HandlerKind kind;
+    Token name;
+    std::string permission;
+    std::string eventVariable;
+    std::vector<Statement> statements;
+};
+struct Class {
+    Token name;
+    std::string package;
+    bool plugin = false;
+    std::vector<std::string> imports;
+    std::vector<Handler> handlers;
+};
+
+Class parse(std::vector<Token> tokens);
+
+enum class Op : std::uint8_t { string = 1, integer, boolean, load, store, player, add, log, send, halt, spawn, randomTeleport, requestBody, reply, modelReply, argumentCount, argument, input, print, exit };
+struct Instruction {
+    Op op;
+    std::uint32_t operand;
+    std::uint32_t line;
+};
+struct Method {
+    HandlerKind kind;
+    std::string name;
+    std::string permission;
+    std::uint16_t localCount = 0;
+    std::vector<Instruction> code;
+};
+struct Module {
+    std::string name;
+    std::string package;
+    std::vector<std::string> imports;
+    std::vector<std::string> constants;
+    std::vector<Method> methods;
+    std::uint16_t version = 1;
+};
+
+bool validRoute(std::string_view route);
+bool validModel(std::string_view model);
+bool validCommand(const std::string& name, const std::string& permission);
+Module compile(const Class& source);
+void foldConstants(std::vector<Instruction>& code);
+void write(std::ostream& out, const Module& module);
+Module read(std::istream& in);
+void inspect(std::ostream& out, const Module& module);
+}

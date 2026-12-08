@@ -1,0 +1,29 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<Wix xmlns="http://schemas.microsoft.com/wix/2006/wi">
+  <Product Id="*" Name="Gazan" Language="1033" Version="$(var.Version)"
+           Manufacturer="Gazan contributors" UpgradeCode="AA357222-BD2B-4829-A46C-2AB8574BFC98">
+    <Package InstallerVersion="500" Compressed="yes" InstallScope="perUser" Platform="x64" />
+    <MajorUpgrade DowngradeErrorMessage="A newer version of Gazan is already installed." />
+    <MediaTemplate EmbedCab="yes" />
+    <Directory Id="TARGETDIR" Name="SourceDir">
+      <Directory Id="LocalAppDataFolder">
+        <Directory Id="INSTALLDIR" Name="Gazan">
+            <Component Id="GazanTools" Guid="A6BEF655-8573-48B2-9A44-59CCC2BCE161" Win64="yes">
+              <File Id="GazanCompiler" Name="gazan.exe" Source="$(var.Payload)\gazan.exe" />
+              <File Id="GazanRuntime" Name="GazanLoader.jar" Source="$(var.Payload)\GazanLoader.jar" />
+              <File Id="GazanGuide" Name="WIKI.md" Source="$(var.Payload)\WIKI.md" />
+              <File Id="GazanLicense" Name="LICENSE" Source="$(var.Payload)\LICENSE" />
+              <RegistryValue Root="HKCU" Key="Software\Gazan" Name="InstallDir"
+                             Value="[INSTALLDIR]" Type="string" KeyPath="yes" />
+              <RemoveFolder Id="RemoveGazanFolder" On="uninstall" />
+              <Environment Id="GazanUserPath" Name="PATH" Value="[INSTALLDIR]"
+                           Action="set" Part="last" Permanent="no" System="no" />
+            </Component>
+        </Directory>
+      </Directory>
+    </Directory>
+    <Feature Id="GazanFeature" Title="Gazan compiler and runtime" Level="1">
+      <ComponentRef Id="GazanTools" />
+    </Feature>
+  </Product>
+</Wix>

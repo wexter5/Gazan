@@ -1,0 +1,113 @@
+{
+  "name": "gazan",
+  "displayName": "Gazan",
+  "description": "Подсветка, автодополнение и сборка для языка Gazan.",
+  "version": "0.3.0",
+  "publisher": "GazanSupport",
+  "license": "MIT",
+  "engines": {
+    "vscode": "^1.85.0"
+  },
+  "categories": [
+    "Programming Languages",
+    "Snippets"
+  ],
+  "keywords": [
+    "gazan",
+    "minecraft",
+    "paper",
+    "русский"
+  ],
+  "main": "./extension.js",
+  "capabilities": {
+    "untrustedWorkspaces": {
+      "supported": "limited",
+      "description": "Подсветка и шаблоны доступны. Запуск компилятора требует доверия к рабочей папке."
+    },
+    "virtualWorkspaces": {
+      "supported": "limited",
+      "description": "Подсветка и шаблоны доступны. Компиляция работает с локальными файлами."
+    }
+  },
+  "contributes": {
+    "languages": [
+      {
+        "id": "gazan",
+        "aliases": [
+          "Gazan",
+          "Газан"
+        ],
+        "extensions": [
+          ".gaz"
+        ],
+        "configuration": "./language-configuration.json"
+      }
+    ],
+    "grammars": [
+      {
+        "language": "gazan",
+        "scopeName": "source.gazan",
+        "path": "./syntaxes/gazan.tmLanguage.json"
+      }
+    ],
+    "snippets": [
+      {
+        "language": "gazan",
+        "path": "./snippets/gazan.json"
+      }
+    ],
+    "commands": [
+      {
+        "command": "gazan.buildFile",
+        "title": "Скомпилировать текущий файл",
+        "category": "Gazan",
+        "icon": "$(run)"
+      },
+      {
+        "command": "gazan.checkFile",
+        "title": "Проверить текущий файл",
+        "category": "Gazan"
+      },
+      {
+        "command": "gazan.chooseCompiler",
+        "title": "Выбрать компилятор",
+        "category": "Gazan"
+      }
+    ],
+    "menus": {
+      "editor/title": [
+        {
+          "command": "gazan.buildFile",
+          "when": "editorLangId == gazan && resourceScheme == file && isWorkspaceTrusted",
+          "group": "navigation"
+        }
+      ],
+      "commandPalette": [
+        {
+          "command": "gazan.buildFile",
+          "when": "editorLangId == gazan"
+        },
+        {
+          "command": "gazan.checkFile",
+          "when": "editorLangId == gazan"
+        }
+      ]
+    },
+    "configuration": {
+      "title": "Gazan",
+      "properties": {
+        "gazan.compilerPath": {
+          "type": "string",
+          "default": "",
+          "scope": "machine",
+          "description": "Абсолютный путь к компилятору. По умолчанию используется встроенный компилятор или gazan из PATH."
+        },
+        "gazan.checkOnType": {
+          "type": "boolean",
+          "default": true,
+          "description": "Проверять исходник после короткой паузы при редактировании."
+        }
+      }
+    }
+  }
+}
