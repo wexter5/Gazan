@@ -1,0 +1,40 @@
+import library Messages;
+
+public class Lobby extends Plugin {
+    version "1.0.0";
+
+    on enable {
+        let messages = newObject("Messages");
+        state.put("messages", messages);
+        log("Lobby enabled");
+    }
+
+    on event PlayerJoin as joined {
+        let player = joined.getPlayer();
+        let messages = state.get("messages");
+        player.sendMessage(messages.invoke("greet", player.getName()));
+    }
+
+    command "greet" {
+        let messages = state.get("messages");
+        if (args.length == 0) {
+            sender.sendMessage(messages.invoke("greet", sender.getName()));
+        } else {
+            sender.sendMessage(messages.invoke("greet", args[0]));
+        }
+    }
+
+    command "day" permission "gazan.manage.day" {
+        if (args.length != 1) {
+            sender.sendMessage("Usage: /day <world>");
+        } else {
+            let world = server.getWorld(args[0]);
+            if (world == null) {
+                sender.sendMessage("World not found.");
+            } else {
+                world.setTime(1000);
+                sender.sendMessage("Daytime set.");
+            }
+        }
+    }
+}

@@ -1,12 +1,36 @@
 {
   "comments": {
-    "lineComment": "#"
+    "lineComment": "//"
   },
   "wordPattern": "[А-Яа-яЁёA-Za-z_][А-Яа-яЁёA-Za-z0-9_]*|[0-9]+",
   "autoClosingPairs": [
     {
       "open": "\"",
       "close": "\"",
+      "notIn": [
+        "string",
+        "comment"
+      ]
+    },
+    {
+      "open": "{",
+      "close": "}",
+      "notIn": [
+        "string",
+        "comment"
+      ]
+    },
+    {
+      "open": "(",
+      "close": ")",
+      "notIn": [
+        "string",
+        "comment"
+      ]
+    },
+    {
+      "open": "[",
+      "close": "]",
       "notIn": [
         "string",
         "comment"
@@ -20,11 +44,21 @@
     ]
   ],
   "brackets": [
-    ["(", ")"],
-    ["[", "]"]
+    [
+      "(",
+      ")"
+    ],
+    [
+      "[",
+      "]"
+    ],
+    [
+      "{",
+      "}"
+    ]
   ],
   "indentationRules": {
-    "increaseIndentPattern": "^\\s*(?:(?:(?:открытый\\s+)?класс|команда|при|если|метод)\\s+.+?|иначе):\\s*(?:(?:#|//).*)?$",
-    "decreaseIndentPattern": "^\\s*(?:конец|иначе)(?![А-Яа-яЁёA-Za-z0-9_]).*$"
+    "increaseIndentPattern": "^\\s*(?:(?:(?:открытый\\s+)?класс|команда|при|если|метод)\\s+.+?|иначе):\\s*(?:(?:#|//).*)?$|^.*\\{\\s*(?://.*)?$",
+    "decreaseIndentPattern": "^\\s*(?:конец|иначе)(?![А-Яа-яЁёA-Za-z0-9_]).*$|^\\s*\\}"
   }
 }

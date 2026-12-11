@@ -1,6 +1,8 @@
 # Gazan
 
-Gazan 0.6 компилирует русскоязычные исходники UTF-8 в собственный байт-код `.gazc`. GazanLoader запускает этот байт-код на Paper и Spigot с Java 21.
+**Gazan 0.7 uses English keywords and brace-delimited blocks.** Start with [the English syntax guide](docs/english.md) or [a complete Minecraft example](examples/English/Lobby.gaz). Earlier Russian-syntax projects remain supported.
+
+Gazan компилирует исходники UTF-8 в собственный байт-код `.gazc`. GazanLoader запускает серверные модули на Paper и Spigot с Java 21.
 
 [Руководство по Gazan с примерами](WIKI.md) показывает синтаксис консольных программ, плагинов Minecraft и сайтов.
 
@@ -69,7 +71,7 @@ java -jar minecraft-loader/build/libs/GazanLoader.jar examples/Приветст�
 
 ## Веб-приложения и HTTP-бэкенд
 
-[Пример сайта, HTTP API и подключение к локальному Ollama](examples/ВебСайт/README.md). Gazan 0.6 читает GAZC 1–6. HTTP-модули используют GAZC 3, запускаются отдельным процессом и слушают только loopback.
+[Пример сайта, HTTP API и подключение к локальному Ollama](examples/ВебСайт/README.md). Gazan 0.7 читает GAZC 1–7. HTTP-модули запускаются отдельным процессом и слушают только loopback.
 
 ## Язык и реализация
 

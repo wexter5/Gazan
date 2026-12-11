@@ -2,7 +2,7 @@
   "name": "gazan",
   "displayName": "Gazan",
   "description": "Подсветка, автодополнение и сборка для языка Gazan.",
-  "version": "0.6.0",
+  "version": "0.7.0",
   "publisher": "GazanSupport",
   "license": "MIT",
   "repository": {
@@ -43,7 +43,8 @@
           "Газан"
         ],
         "extensions": [
-          ".gaz"
+          ".gaz",
+          ".gazlib"
         ],
         "configuration": "./language-configuration.json"
       }

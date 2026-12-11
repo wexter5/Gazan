@@ -1,0 +1,9 @@
+public class Site {
+    route "GET /" {
+        reply 200 html "<h1>Hello from Gazan</h1>";
+    }
+
+    route "POST /echo" {
+        reply 200 text requestBody;
+    }
+}

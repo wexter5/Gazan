@@ -1,8 +1,12 @@
 package dev.gazan.loader;
 
 import dev.gazan.vm.Gvm;
+import dev.gazan.vm.SqlDatabase;
 import org.bukkit.Material;
 import org.bukkit.inventory.ItemStack;
+import org.bukkit.entity.Player;
+import org.bukkit.permissions.Permission;
+import org.bukkit.permissions.PermissionDefault;
 import org.bukkit.command.Command;
 import org.bukkit.command.CommandMap;
 import org.bukkit.command.CommandSender;
@@ -17,9 +21,11 @@ import org.bukkit.plugin.java.JavaPlugin;
 import org.bukkit.scheduler.BukkitTask;
 
 import java.io.IOException;
+import java.math.BigDecimal;
 import java.nio.file.Files;
 import java.nio.file.LinkOption;
 import java.nio.file.Path;
+import java.sql.SQLException;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.HashMap;
@@ -34,11 +40,14 @@ public final class GazanLoader extends JavaPlugin implements Listener {
     private final List<Module> modules = new ArrayList<>();
     private final TravelService travel = new TravelService(this);
     private final ThreadLocal<Integer> depth = ThreadLocal.withInitial(() -> 0);
+    private final Map<String, Resource> resources = new ConcurrentHashMap<>();
+    private record Resource(Module owner, Object value) {}
     private CommandMap commandMap;
 
     private static final class Module {
         final Gvm vm;
         final List<Command> commands = new ArrayList<>();
+        final List<Permission> permissions = new ArrayList<>();
         final Listener listener = new Listener() {};
         final Map<String, Gvm.Handler> callbacks = new HashMap<>();
         final Map<Object, Object> state = new ConcurrentHashMap<>();
@@ -206,6 +215,56 @@ public final class GazanLoader extends JavaPlugin implements Listener {
         public String text(Object value) { return Objects.toString(value, "ничего"); }
         public int countArguments(Object[] args) { return args.length; }
         public Object argument(Object[] args, int index) { return args[index - 1]; }
+        public SqlDatabase openDatabase(String name) throws SQLException {
+            if (!name.matches("[\\p{L}\\p{N}_-]{1,64}\\.sqlite"))
+                throw new IllegalArgumentException("Укажите имя файла .sqlite без пути.");
+            return new SqlDatabase(getDataFolder().toPath().resolve(name));
+        }
+        public Object findResource(String name) {
+            var found = resources.get(name);
+            return found == null ? null : found.value();
+        }
+        public void publishResource(String name, Object value) {
+            var resource = new Resource(module, Objects.requireNonNull(value));
+            if (resources.putIfAbsent(name, resource) != null)
+                throw new IllegalStateException("Ресурс уже опубликован: " + name);
+        }
+        public void declareOperatorPermission(String name) {
+            if (!name.matches("[a-z0-9_.-]{1,128}"))
+                throw new IllegalArgumentException("Недопустимое имя разрешения.");
+            var manager = getServer().getPluginManager();
+            if (manager.getPermission(name) != null) return;
+            var permission = new Permission(name, PermissionDefault.OP);
+            manager.addPermission(permission);
+            module.permissions.add(permission);
+        }
+        public boolean isPlayer(Object sender) { return sender instanceof Player; }
+        public List<Object> list(Object... items) { return java.util.Arrays.asList(items); }
+        public String joinText(String separator, String[] values) { return String.join(separator, values); }
+        public String replaceMatches(String text, String pattern, ScriptObject handler, String method, Object context) {
+            if (text.length() > 8192) throw new IllegalArgumentException("Текст превышает 8192 символа.");
+            var matches = java.util.regex.Pattern.compile(pattern).matcher(text);
+            var output = new StringBuilder();
+            int count = 0;
+            while (count < 64 && matches.find()) {
+                Object replacement = handler.invoke(method, context, matches.group());
+                matches.appendReplacement(output, java.util.regex.Matcher.quoteReplacement(
+                    replacement == null ? matches.group() : replacement.toString()));
+                if (output.length() > 8192) throw new IllegalArgumentException("Результат превышает 8192 символа.");
+                count++;
+            }
+            matches.appendTail(output);
+            if (output.length() > 8192) throw new IllegalArgumentException("Результат превышает 8192 символа.");
+            return output.toString();
+        }
+        public Long hundredths(String text) {
+            if (text.length() > 19 || !text.matches("[0-9]+([.,][0-9]{1,2})?")) return null;
+            try {
+                return new BigDecimal(text.replace(',', '.')).movePointRight(2).longValueExact();
+            } catch (ArithmeticException tooLarge) {
+                return null;
+            }
+        }
         public Material material(String name) {
             return switch (name) {
                 case "алмаз" -> Material.DIAMOND;
@@ -279,7 +338,19 @@ public final class GazanLoader extends JavaPlugin implements Listener {
 
             @Override
             public List<String> tabComplete(CommandSender sender, String alias, String[] args) {
-                return List.of();
+                var completion = module.callbacks.get("подсказки_" + label);
+                if (completion == null || args.length == 0 || !testPermissionSilent(sender)) return List.of();
+                try {
+                    var result = GazanLoader.this.execute(module, completion, null, null,
+                        new Object[]{sender, args}, null);
+                    if (!(result instanceof List<?> choices)) return List.of();
+                    String prefix = args[args.length - 1].toLowerCase(java.util.Locale.ROOT);
+                    return choices.stream().filter(String.class::isInstance).map(String.class::cast)
+                        .filter(choice -> choice.toLowerCase(java.util.Locale.ROOT).startsWith(prefix)).toList();
+                } catch (RuntimeException error) {
+                    getLogger().log(Level.WARNING, "Ошибка подсказок /" + label, error);
+                    return List.of();
+                }
             }
         };
         if (!handler.permission().isEmpty()) command.setPermission(handler.permission());
@@ -389,6 +460,9 @@ public final class GazanLoader extends JavaPlugin implements Listener {
                 }
             }
         } finally {
+            resources.values().removeIf(resource -> resource.owner() == module);
+            var manager = getServer().getPluginManager();
+            module.permissions.forEach(manager::removePermission);
             module.stop();
         }
     }

@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.20)
-project(Gazan VERSION 0.6.0 LANGUAGES CXX)
+project(Gazan VERSION 0.7.0 LANGUAGES CXX)
 
 add_executable(gazan cli/main.cpp lexer/lexer.cpp parser/parser.cpp compiler/compiler.cpp optimizer/fold.cpp bytecode/format.cpp)
 target_compile_features(gazan PRIVATE cxx_std_20)

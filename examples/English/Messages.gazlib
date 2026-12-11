@@ -1,0 +1,5 @@
+public class Messages {
+    method greet(name) {
+        return "Welcome, " + name + "!";
+    }
+}

@@ -33,7 +33,7 @@ std::vector<Token> lex(const std::string& source);
 enum class Type { infer, string, integer, boolean, player, java };
 enum class HandlerKind : std::uint8_t { enable, disable, command, join, request, main, event, callback };
 enum class StatementKind { define, log, send, spawn, randomTeleport, reply, modelReply, print, exit, evaluate, result, condition };
-enum class TermKind { atom, javaClass, construct, proxy, cast, method, field, index };
+enum class TermKind { atom, javaClass, construct, proxy, cast, method, field, index, group, compare };
 struct Expression;
 struct Term {
     Token token;
@@ -58,6 +58,12 @@ struct Handler {
     std::string permission;
     std::string eventVariable;
     std::vector<Statement> statements;
+    bool english = false;
+    std::vector<Token> parameters;
+};
+struct ClassImport {
+    Token name;
+    bool library;
 };
 struct Class {
     Token name;
@@ -65,14 +71,14 @@ struct Class {
     bool plugin = false;
     std::vector<std::string> imports;
     std::vector<Handler> handlers;
-    std::vector<Token> classes;
+    std::vector<ClassImport> classes;
     std::string pluginVersion;
 };
 
 Class parse(std::vector<Token> tokens);
 
 enum class Op : std::uint8_t { string = 1, integer, boolean, load, store, player, add, log, send, halt, spawn, randomTeleport, requestBody, reply, modelReply, argumentCount, argument, input, print, exit,
-    javaClass, javaNew, javaProxy, javaCast, javaCall, javaField, javaIndex, javaContext, javaNull, javaDecimal, discard, result, jumpFalse, jump };
+    javaClass, javaNew, javaProxy, javaCast, javaCall, javaField, javaIndex, javaContext, javaNull, javaDecimal, discard, result, jumpFalse, jump, compare };
 struct Instruction {
     Op op;
     std::uint32_t operand;

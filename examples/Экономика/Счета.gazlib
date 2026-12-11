@@ -1,0 +1,136 @@
+класс Счета:
+    метод открыть:
+        пусть база = открыть базу "экономика.sqlite"
+        база выполнить запрос "PRAGMA journal_mode = WAL"
+        база выполнить запрос "CREATE TABLE IF NOT EXISTS accounts (uuid TEXT PRIMARY KEY, name TEXT NOT NULL, lookup TEXT NOT NULL UNIQUE, cents INTEGER NOT NULL DEFAULT 0 CHECK(cents BETWEEN 0 AND 9000000000000))"
+        база выполнить запрос "CREATE TABLE IF NOT EXISTS ledger (id INTEGER PRIMARY KEY, created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP, kind TEXT NOT NULL, actor TEXT NOT NULL, source TEXT, target TEXT, cents INTEGER NOT NULL)"
+        база выполнить запрос "CREATE INDEX IF NOT EXISTS ledger_source ON ledger(source, id)"
+        база выполнить запрос "CREATE INDEX IF NOT EXISTS ledger_target ON ledger(target, id)"
+        база выполнить запрос "CREATE TRIGGER IF NOT EXISTS account_name BEFORE INSERT ON accounts BEGIN UPDATE accounts SET lookup = uuid WHERE lookup = NEW.lookup AND uuid <> NEW.uuid; END"
+        база выполнить запрос "CREATE TRIGGER IF NOT EXISTS ledger_apply AFTER INSERT ON ledger BEGIN UPDATE accounts SET cents = cents + NEW.cents WHERE uuid = NEW.target; UPDATE accounts SET cents = cents - NEW.cents WHERE uuid = NEW.source; END"
+        опубликовать ресурс "gazan.экономика" значение база
+    конец
+
+    метод учестьИгрока:
+        пусть игрок = аргумент 1
+        пусть ключ = игрок получить идентификатор
+        пусть имя = игрок получить имя
+        пусть база = найти ресурс "gazan.экономика"
+        база выполнить запрос "INSERT INTO accounts(uuid, name, lookup) VALUES (?1, ?2, lower(?2)) ON CONFLICT(uuid) DO UPDATE SET name = excluded.name, lookup = excluded.lookup" с ключ, имя
+    конец
+
+    метод баланс:
+        пусть игрок = аргумент 1
+        пусть ключ = игрок получить идентификатор
+        пусть база = найти ресурс "gazan.экономика"
+        если база равно ничего:
+            вернуть ничего
+        конец если
+        пусть запись = база выбрать запись "SELECT cents FROM accounts WHERE uuid = ?" с ключ
+        если запись равно ничего:
+            вернуть 0
+        конец если
+        вернуть запись["cents"]
+    конец
+
+    метод балансПоИмени:
+        пусть имя = аргумент 1
+        пусть база = найти ресурс "gazan.экономика"
+        пусть запись = база выбрать запись "SELECT name || ' · ' || printf('%.2f', cents / 100.0) || ' монет' AS сообщение FROM accounts WHERE lookup = lower(?)" с имя
+        если запись равно ничего:
+            вернуть "Игрок ещё не заходил после установки экономики."
+        конец если
+        вернуть запись["сообщение"]
+    конец
+
+    метод подставить:
+        пусть игрок = аргумент 1
+        если игрок равно ничего:
+            вернуть ничего
+        конец если
+        пусть ключ = игрок получить идентификатор
+        пусть база = найти ресурс "gazan.экономика"
+        пусть запись = база выбрать запись "SELECT printf('%.2f', coalesce((SELECT cents FROM accounts WHERE uuid = ?), 0) / 100.0) AS значение" с ключ
+        вернуть запись["значение"]
+    конец
+
+    метод изменить:
+        пусть вид = аргумент 1
+        пусть кто = аргумент 2
+        пусть имя = аргумент 3
+        пусть ввод = аргумент 4
+        пусть сумма = доли из ввод
+        если сумма равно ничего:
+            вернуть "Укажи допустимую сумму с точностью до двух знаков."
+        конец если
+        пусть база = найти ресурс "gazan.экономика"
+        пусть запись = база выбрать запись "SELECT uuid FROM accounts WHERE lookup = lower(?)" с имя
+        если запись равно ничего:
+            вернуть "Игрок ещё не заходил после установки экономики."
+        конец если
+        пусть операция = база выполнить запрос "INSERT INTO ledger(kind, actor, target, cents) SELECT ?1, ?2, uuid, CASE ?1 WHEN 'give' THEN ?4 WHEN 'take' THEN -?4 ELSE ?4-cents END FROM accounts WHERE uuid = ?3 AND ?4 BETWEEN 0 AND 9000000000000 AND ((?1 = 'give' AND ?4 > 0 AND cents + ?4 <= 9000000000000) OR (?1 = 'take' AND ?4 > 0 AND cents >= ?4) OR ?1 = 'set')" с вид, кто, запись["uuid"], сумма
+        если операция равно 1:
+            вернуть этот вызвать метод балансПоИмени с имя
+        конец если
+        вернуть "Недопустимая сумма, недостаточно монет или превышен лимит."
+    конец
+
+    метод перевести:
+        пусть игрок = аргумент 1
+        пусть адресат = аргумент 2
+        пусть ввод = аргумент 3
+        пусть сумма = доли из ввод
+        если сумма равно ничего:
+            вернуть "Укажи допустимую сумму с точностью до двух знаков."
+        конец если
+        пусть ключ = игрок получить идентификатор
+        пусть имя = игрок получить имя
+        пусть база = найти ресурс "gazan.экономика"
+        пусть операция = база выполнить запрос "INSERT INTO ledger(kind, actor, source, target, cents) SELECT 'pay', ?2, s.uuid, t.uuid, ?4 FROM accounts s JOIN accounts t ON t.lookup = lower(?3) WHERE s.uuid = ?1 AND s.uuid <> t.uuid AND ?4 BETWEEN 1 AND 9000000000000 AND s.cents >= ?4 AND t.cents + ?4 <= 9000000000000" с ключ, имя, адресат, сумма
+        если операция равно 1:
+            вернуть "Переведено " плюс ввод плюс " монет игроку " плюс адресат плюс "."
+        конец если
+        вернуть "Перевод отклонён. Проверь ник, сумму и баланс."
+    конец
+
+    метод начислить:
+        пусть игрок = аргумент 1
+        пусть сумма = аргумент 2
+        пусть причина = аргумент 3
+        вернуть этот вызвать метод изменитьИзПлагина с игрок, сумма, причина, "credit"
+    конец
+
+    метод списать:
+        пусть игрок = аргумент 1
+        пусть сумма = аргумент 2
+        пусть причина = аргумент 3
+        вернуть этот вызвать метод изменитьИзПлагина с игрок, сумма, причина, "debit"
+    конец
+
+    метод изменитьИзПлагина:
+        пусть игрок = аргумент 1
+        пусть сумма = аргумент 2
+        пусть причина = аргумент 3
+        пусть вид = аргумент 4
+        пусть база = найти ресурс "gazan.экономика"
+        если база равно ничего:
+            вернуть ложь
+        конец если
+        пусть ключ = игрок получить идентификатор
+        пусть операция = база выполнить запрос "INSERT INTO ledger(kind, actor, target, cents) SELECT ?4, ?3, uuid, CASE ?4 WHEN 'credit' THEN ?2 ELSE -?2 END FROM accounts WHERE uuid = ?1 AND typeof(?2) = 'integer' AND ?2 BETWEEN 1 AND 9000000000000 AND length(trim(?3)) BETWEEN 1 AND 100 AND ((?4 = 'credit' AND cents + ?2 <= 9000000000000) OR (?4 = 'debit' AND cents >= ?2))" с ключ, сумма, причина, вид
+        вернуть операция равно 1
+    конец
+
+    метод топ:
+        пусть база = найти ресурс "gazan.экономика"
+        пусть запись = база выбрать запись "SELECT coalesce(group_concat(строка, char(10)), 'Счетов пока нет.') AS сообщение FROM (SELECT name || ' · ' || printf('%.2f', cents / 100.0) AS строка FROM accounts ORDER BY cents DESC, lookup LIMIT 10)"
+        вернуть запись["сообщение"]
+    конец
+
+    метод история:
+        пусть имя = аргумент 1
+        пусть база = найти ресурс "gazan.экономика"
+        пусть запись = база выбрать запись "SELECT coalesce(group_concat(строка, char(10)), 'У игрока пока нет операций.') AS сообщение FROM (SELECT l.created_at || ' UTC · ' || l.kind || ' · ' || printf('%+.2f', CASE WHEN l.source = a.uuid THEN -l.cents / 100.0 ELSE l.cents / 100.0 END) AS строка FROM accounts a JOIN ledger l ON l.source = a.uuid OR l.target = a.uuid WHERE a.lookup = lower(?) ORDER BY l.id DESC LIMIT 10)" с имя
+        вернуть запись["сообщение"]
+    конец
+конец класса

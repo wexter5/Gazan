@@ -12,7 +12,13 @@ const language = [{ language: 'gazan', scheme: 'file' }, { language: 'gazan', sc
 const maxSourceBytes = 1024 * 1024;
 const identifier = /[A-Za-zА-Яа-яЁё_][A-Za-zА-Яа-яЁё_0-9]*/u;
 const terms = [
-    'пакет', 'подключить', 'открытый', 'класс', 'наследует', 'конец', 'класса',
+    'package', 'import', 'public', 'class', 'extends', 'version', 'on', 'enable', 'disable', 'start',
+    'command', 'permission', 'event', 'as', 'priority', 'ignoreCancelled', 'route', 'method',
+    'let', 'if', 'else', 'return', 'true', 'false', 'null', 'log', 'print', 'exit', 'readLine',
+    'argCount', 'arg', 'args', 'sender', 'server', 'plugin', 'state', 'this', 'services',
+    'newObject', 'openDatabase', 'publishResource', 'findResource', 'javaClass', 'newJava', 'javaProxy', 'javaCast',
+    'schedule', 'isPlayer', 'list', 'text', 'requestBody', 'reply', 'ask', 'spawn', 'randomTeleport',
+    'пакет', 'подключить', 'библиотеку', 'открытый', 'класс', 'наследует', 'конец', 'класса',
     'при', 'включении', 'выключении', 'событии', 'как', 'команда', 'команды',
     'разрешение', 'пусть', 'истина', 'ложь', 'плюс', 'вывести', 'журнал',
     'отправитель', 'отправить', 'сообщение', 'получить', 'игрока',
@@ -26,11 +32,12 @@ const terms = [
     'записать', 'увеличить', 'запланировать', 'через', 'тиков', 'равно',
     'установить', 'отменить', 'разослать', 'выдать', 'ВыходИгрока', 'РазрушениеБлока', 'УстановкаБлока'
 ];
-const types = ['строка', 'целое', 'логическое', 'Игрок', 'Плагин', 'ВходИгрока'];
+const types = ['string', 'int', 'bool', 'Plugin', 'PlayerJoin', 'PlayerQuit', 'BlockBreak', 'BlockPlace',
+    'строка', 'целое', 'логическое', 'Игрок', 'Плагин', 'ВходИгрока'];
 
 function isLocalSource(document) {
     return document.languageId === 'gazan' && document.uri.scheme === 'file'
-        && !document.isUntitled && path.extname(document.fileName) === '.gaz';
+        && !document.isUntitled && ['.gaz', '.gazlib'].includes(path.extname(document.fileName));
 }
 
 async function usable(file) {
@@ -107,8 +114,8 @@ async function checkSource(context, document, signal) {
     const siblings = new Set([snapshot]);
     try {
         await fs.writeFile(snapshot, source, { encoding: 'utf8', mode: 0o600 });
-        for (const [, name] of source.matchAll(/^\s*подключить[ \t]+класс[ \t]+([A-Za-zА-Яа-яЁё_][A-Za-zА-Яа-яЁё_0-9]*)/gmu)) {
-            const fileName = name + '.gaz';
+        for (const [, kind, name] of source.matchAll(/(?:^|;)[ \t]*(?:подключить|import)[ \t]+(класс|библиотеку|class|library)[ \t]+([A-Za-zА-Яа-яЁё_][A-Za-zА-Яа-яЁё_0-9]*)/gmu)) {
+            const fileName = name + (kind === 'библиотеку' || kind === 'library' ? '.gazlib' : '.gaz');
             const original = path.join(path.dirname(document.fileName), fileName);
             const copy = path.join(directory, fileName);
             if (siblings.has(copy)) continue;
@@ -157,18 +164,18 @@ function outline(document) {
 
     for (let i = 0; i < document.lineCount; ++i) {
         const line = document.lineAt(i);
-        const symbol = /^\s*(?:открытый\s+)?класс\s+([A-Za-zА-Яа-яЁё_][A-Za-zА-Яа-яЁё_0-9]*)/u.exec(line.text);
+        const symbol = /^\s*(?:(?:открытый|public)\s+)?(?:класс|class)\s+([A-Za-zА-Яа-яЁё_][A-Za-zА-Яа-яЁё_0-9]*)/u.exec(line.text);
         if (symbol) {
             className = symbol[1];
             classStart = line.range;
             continue;
         }
         if (/^\s*конец\s+класса(?:\s|$)/u.test(line.text)) classEnd = line.range.end;
-        const command = /^\s*команда\s+"((?:\\.|[^"\\])+)"\s*(?:разрешение\s+"[^"]*"\s*)?:/u.exec(line.text);
-        const event = /^\s*(при\s+(?:включении|выключении|запуске|событии\s+ВходИгрока|запросе\s+"[^"]+"))(?=\s|:)/u.exec(line.text);
+        const command = /^\s*(?:команда|command)\s+"((?:\\.|[^"\\])+)"\s*(?:(?:разрешение|permission)\s+"[^"]*"\s*)?[:{]/u.exec(line.text);
+        const event = /^\s*((?:on|method|route)\s+[^{}]+?)\s*\{|^\s*(при\s+(?:включении|выключении|запуске|событии\s+ВходИгрока|запросе\s+"[^"]+"))(?=\s|:)/u.exec(line.text);
         if (command || event) {
             if (handler) children.push(handler);
-            handler = new vscode.DocumentSymbol(command ? '/' + command[1] : event[1], '',
+            handler = new vscode.DocumentSymbol(command ? '/' + command[1] : event[1] ?? event[2], '',
                 vscode.SymbolKind.Method, line.range, line.range);
         } else if (handler && /^\s*конец(?:\s+команды)?(?:\s*(?:#|\/\/).*)?\s*$/u.test(line.text)) {
             handler.range = new vscode.Range(handler.range.start, line.range.end);
@@ -194,8 +201,8 @@ function definition(document, position) {
 
     for (let row = position.line - 1; row >= 0; --row) {
         const { text } = document.lineAt(row);
-        if (/^\s*(?:при|команда|конец)(?:\s|:|$)/u.test(text)) break;
-        const declaration = /^\s*(?:пусть|строка|целое|логическое|Игрок)\s+([A-Za-zА-Яа-яЁё_][A-Za-zА-Яа-яЁё_0-9]*)\s*=/du.exec(text);
+        if (/^\s*(?:при|команда|конец|on|command|method|route)(?:\s|:|$)/u.test(text)) break;
+        const declaration = /^\s*(?:let|string|int|bool|пусть|строка|целое|логическое|Игрок)\s+([A-Za-zА-Яа-яЁё_][A-Za-zА-Яа-яЁё_0-9]*)\s*=/du.exec(text);
         if (declaration?.[1] !== token[0]) continue;
         const [start, end] = declaration.indices[1];
         return new vscode.Location(document.uri, new vscode.Range(row, start, row, end));
@@ -253,7 +260,7 @@ function activate(context) {
         if (!vscode.workspace.isTrusted) {
             vscode.window.showWarningMessage('Для запуска компилятора Gazan требуется доверие к рабочей папке.');
         } else if (!document || !isLocalSource(document)) {
-            vscode.window.showWarningMessage('Откройте сохранённый локальный файл .gaz.');
+            vscode.window.showWarningMessage('Откройте сохранённый локальный файл .gaz или .gazlib.');
         } else {
             return document;
         }
@@ -304,7 +311,8 @@ function activate(context) {
             try {
                 const result = await invoke(context, 'compile', document.fileName);
                 if (result.ok) {
-                    vscode.window.setStatusBarMessage('Gazan: создан ' + path.basename(result.output), 4000);
+                    const message = result.output ? 'Gazan: создан ' + path.basename(result.output) : 'Gazan: класс проверен';
+                    vscode.window.setStatusBarMessage(message, 4000);
                 } else {
                     await validate(document);
                     vscode.window.showErrorMessage('Gazan: ' + result.output);

@@ -43,8 +43,9 @@ public:
                     numberKind = TokenKind::decimal;
                 }
                 tokens.push_back({numberKind, std::string(source.substr(start, offset - start)), where});
-            } else if (point < 128 && std::string_view(":.=+-(),[]").find(static_cast<char>(point)) != std::string_view::npos) {
-                tokens.push_back({TokenKind::punctuation, std::string(1, static_cast<char>(point)), where});
+            } else if (point < 128 && std::string_view(":.=+-(),[]{};!").find(static_cast<char>(point)) != std::string_view::npos) {
+                if ((point == U'=' || point == U'!') && peek() == U'=') take();
+                tokens.push_back({TokenKind::punctuation, std::string(source.substr(start, offset - start)), where});
             } else {
                 throw Diagnostic(where, "GZ1001: неожиданный символ.");
             }

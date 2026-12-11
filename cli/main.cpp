@@ -23,8 +23,12 @@ std::string utf8(const fs::path& path) {
     return {value.begin(), value.end()};
 }
 
+bool isSource(const fs::path& path) {
+    return path.extension() == ".gaz" || path.extension() == ".gazlib";
+}
+
 gazan::Class readSource(const fs::path& path) {
-    if (path.extension() != ".gaz") throw std::runtime_error("Ожидался файл .gaz.");
+    if (!isSource(path)) throw std::runtime_error("Ожидался файл .gaz или .gazlib.");
     if (fs::file_size(path) > 1024 * 1024) throw std::runtime_error("Исходный файл превышает 1 МиБ.");
     std::ifstream input(path, std::ios::binary);
     if (!input) throw std::runtime_error("Не удалось прочитать исходник.");
@@ -35,11 +39,17 @@ gazan::Class readSource(const fs::path& path) {
     return source;
 }
 
-gazan::Module compile(const fs::path& path, bool& library) {
-    auto source = readSource(path);
-    library = !source.plugin && !source.handlers.empty() && source.classes.empty()
+bool isLibrary(const gazan::Class& source) {
+    return !source.plugin && !source.handlers.empty() && source.classes.empty()
         && std::all_of(source.handlers.begin(), source.handlers.end(),
             [](const auto& handler) { return handler.kind == gazan::HandlerKind::callback; });
+}
+
+gazan::Module compile(const fs::path& path, bool& library) {
+    auto source = readSource(path);
+    library = isLibrary(source);
+    if (path.extension() == ".gazlib" && !library)
+        throw gazan::Diagnostic(source.name.position, "GZ1003: библиотека .gazlib должна содержать класс с методами.");
     if (library) {
         source.plugin = true;
         for (auto& handler : source.handlers) handler.name.text = source.name.text + "." + handler.name.text;
@@ -47,23 +57,21 @@ gazan::Module compile(const fs::path& path, bool& library) {
     if (!source.classes.empty() && !source.plugin)
         throw gazan::Diagnostic(source.name.position, "GZ1003: подключение классов требует плагин.");
     std::set<std::string> loaded;
-    for (const auto& imported : source.classes) {
+    for (const auto& [imported, gazlib] : source.classes) {
         if (!loaded.insert(imported.text).second || imported.text == source.name.text)
             throw gazan::Diagnostic(imported.position, "GZ1003: повторное подключение класса.");
-        const auto filename = imported.text + ".gaz";
+        const auto filename = imported.text + (gazlib ? ".gazlib" : ".gaz");
         const auto dependency = path.parent_path() / fs::path(std::u8string(filename.begin(), filename.end()));
         try {
             auto cls = readSource(dependency);
-            if (cls.plugin || !cls.classes.empty() || cls.handlers.empty())
+            if (!isLibrary(cls))
                 throw gazan::Diagnostic(cls.name.position, "GZ1003: подключаемый класс должен содержать методы.");
             for (auto& handler : cls.handlers) {
-                if (handler.kind != gazan::HandlerKind::callback)
-                    throw gazan::Diagnostic(handler.name.position, "GZ1003: в подключаемом классе доступны только методы.");
                 handler.name.text = imported.text + "." + handler.name.text;
                 source.handlers.push_back(std::move(handler));
             }
         } catch (const std::exception& error) {
-            throw gazan::Diagnostic(imported.position, "Не удалось подключить «" + utf8(dependency) + "». " + error.what());
+            throw gazan::Diagnostic(imported.position, "GZ1003: не удалось подключить «" + utf8(dependency) + "». " + error.what());
         }
     }
     return gazan::compile(source);
@@ -196,7 +204,7 @@ int execute(const std::vector<fs::path>& args) {
 
 int run(const std::vector<fs::path>& args) {
     if (args.size() == 1 && args[0] == "version") {
-        std::cout << "Gazan 0.6.0 (GAZC 1–6)\n";
+        std::cout << "Gazan 0.7.0 (GAZC 1–7)\n";
     } else if (args.size() >= 2 && (args[0] == "run" || (args[0] == "serve" && args.size() <= 3))) {
         return execute(args);
     } else if (args.size() == 2 && args[0] == "inspect") {
@@ -214,8 +222,8 @@ int run(const std::vector<fs::path>& args) {
         }
         std::vector<fs::path> sources;
         for (const auto& entry : fs::directory_iterator(path))
-            if (entry.is_regular_file() && entry.path().extension() == ".gaz") sources.push_back(entry.path());
-        if (sources.empty()) throw std::runtime_error("В каталоге нет файлов .gaz.");
+            if (entry.is_regular_file() && isSource(entry.path())) sources.push_back(entry.path());
+        if (sources.empty()) throw std::runtime_error("В каталоге нет файлов .gaz или .gazlib.");
         std::sort(sources.begin(), sources.end());
         for (const auto& source : sources) compileFile(source, save);
     } else {

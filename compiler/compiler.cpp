@@ -25,11 +25,15 @@ std::string typeName(Type type) {
 
 class Emitter {
 public:
-    Emitter(Module& module, StringPool& strings, const Handler& handler, bool plugin)
-        : module(module), strings(strings), handler(handler), plugin(plugin),
+    Emitter(Module& module, StringPool& strings, const Handler& handler, bool plugin, bool english)
+        : module(module), strings(strings), handler(handler), plugin(plugin), english(english),
           method{handler.kind, handler.name.text, handler.permission, 0, {}} {}
 
     Method run() {
+        for (const auto& parameter : handler.parameters) {
+            if (!parameters.emplace(parameter.text, static_cast<std::uint32_t>(parameters.size())).second)
+                throw Diagnostic(parameter.position, "GZ1003: duplicate parameter.");
+        }
         statements(handler.statements);
         if (handler.kind == HandlerKind::request && !hasReply)
             throw Diagnostic(handler.name.position, "GZ1003: HTTP-маршрут должен отправить ответ.");
@@ -44,8 +48,10 @@ private:
     StringPool& strings;
     const Handler& handler;
     bool plugin;
+    bool english;
     Method method;
     std::unordered_map<std::string, Local> locals;
+    std::unordered_map<std::string, std::uint32_t> parameters;
     std::uint32_t nextSlot = 0;
     bool hasTeleport = false;
     bool hasReply = false;
@@ -83,7 +89,8 @@ private:
             if (statement.kind == StatementKind::define) {
                 if (statement.type != Type::infer) requireType(statement.type, type, first);
                 if (statement.name.text == "отправитель" || statement.name.text == "журнал"
-                    || statement.name.text == handler.eventVariable || locals.contains(statement.name.text))
+                    || statement.name.text == handler.eventVariable || locals.contains(statement.name.text)
+                    || parameters.contains(statement.name.text))
                     throw Diagnostic(statement.name.position, "GZ1003: имя уже занято.");
                 if (nextSlot == 512)
                     throw Diagnostic(statement.name.position, "GZ1005: слишком много переменных.");
@@ -97,7 +104,8 @@ private:
                 javaValue(type, first);
                 emit(statement.kind == StatementKind::result ? Op::result : Op::discard, 0, statement.name);
             } else if (statement.kind == StatementKind::condition) {
-                serverOnly(statement.name);
+                if (!english || handler.kind != HandlerKind::main) serverOnly(statement.name);
+                else module.version = 7;
                 if (type != Type::java) requireType(Type::boolean, type, first);
                 hasBranches = true;
                 const auto skip = jump(Op::jumpFalse, statement.name);
@@ -148,6 +156,9 @@ private:
     }
 
     void scoped(const std::vector<Statement>& body) {
+        for (const auto& statement : body)
+            if (statement.kind == StatementKind::exit)
+                throw Diagnostic(statement.name.position, "GZ1003: exit must be the final statement of on start.");
         auto outer = locals;
         statements(body);
         locals = std::move(outer);
@@ -169,15 +180,15 @@ private:
             throw Diagnostic(token.position, "GZ1004: для Java используйте «вызвавший» или объект события.");
     }
     int context(std::string_view name) const {
-        if (name == "сервер") return 0;
-        if (name == "плагин") return 1;
-        if (name == "состояние") return 2;
-        if (name == "вызвавший" && handler.kind == HandlerKind::command) return 3;
-        if (name == "аргументы" && (handler.kind == HandlerKind::command || handler.kind == HandlerKind::callback)) return 4;
+        if (name == "сервер" || (english && name == "server")) return 0;
+        if (name == "плагин" || (english && name == "plugin")) return 1;
+        if (name == "состояние" || (english && name == "state")) return 2;
+        if ((name == "вызвавший" || (english && name == "sender")) && handler.kind == HandlerKind::command) return 3;
+        if ((name == "аргументы" || (english && name == "args")) && (handler.kind == HandlerKind::command || handler.kind == HandlerKind::callback)) return 4;
         if ((name == "событие" || name == handler.eventVariable) && handler.kind == HandlerKind::event) return 5;
-        if (name == "методЯва" && handler.kind == HandlerKind::callback) return 6;
-        if (name == "службы") return 7;
-        if (name == "этот" && handler.kind == HandlerKind::callback && handler.name.text.find('.') != std::string::npos) return 8;
+        if ((name == "методЯва" || (english && name == "javaMethod")) && handler.kind == HandlerKind::callback) return 6;
+        if (name == "службы" || (english && name == "services")) return 7;
+        if ((name == "этот" || (english && name == "this")) && handler.kind == HandlerKind::callback && handler.name.text.find('.') != std::string::npos) return 8;
         return -1;
     }
 
@@ -212,6 +223,13 @@ private:
     }
     Type term(const Term& value) {
         const auto& token = value.token;
+        if (value.kind == TermKind::group) return expression(value.args[0]);
+        if (value.kind == TermKind::compare) {
+            for (const auto& operand : value.args) javaValue(expression(operand), token);
+            module.version = 7;
+            emit(Op::compare, token.text == "!=", token);
+            return Type::boolean;
+        }
         if (value.kind != TermKind::atom) {
             serverOnly(token);
             const auto size = value.args.size();
@@ -230,7 +248,7 @@ private:
                     break;
                 case TermKind::field: emit(Op::javaField, intern(token), token); break;
                 case TermKind::index: emit(Op::javaIndex, 0, token); break;
-                case TermKind::atom: break;
+                case TermKind::atom: case TermKind::group: case TermKind::compare: break;
             }
             return Type::java;
         }
@@ -274,8 +292,8 @@ private:
             emit(Op::javaDecimal, intern(token), token);
             return Type::java;
         }
-        if (token.text == "истина" || token.text == "ложь") {
-            emit(Op::boolean, token.text == "истина", token);
+        if (token.text == "истина" || token.text == "ложь" || (english && (token.text == "true" || token.text == "false"))) {
+            emit(Op::boolean, token.text == "истина" || token.text == "true", token);
             return Type::boolean;
         }
         if (token.kind == TokenKind::punctuation) {
@@ -283,10 +301,17 @@ private:
             return Type::player;
         }
         if (plugin && !locals.contains(token.text)) {
-            const auto index = context(token.text);
-            if (index >= 0 || token.text == "ничего") {
+            if (const auto parameter = parameters.find(token.text); parameter != parameters.end()) {
                 serverOnly(token);
-                if (index >= 7) module.version = 6;
+                emit(Op::javaContext, 4, token);
+                emit(Op::integer, parameter->second, token);
+                emit(Op::javaIndex, 0, token);
+                return Type::java;
+            }
+            const auto index = context(token.text);
+            if (index >= 0 || token.text == "ничего" || (english && token.text == "null")) {
+                serverOnly(token);
+                if (index >= 7) module.version = std::max<std::uint16_t>(module.version, 6);
                 if (index >= 0) emit(Op::javaContext, static_cast<std::uint32_t>(index), token);
                 else emit(Op::javaNull, 0, token);
                 return Type::java;
@@ -303,7 +328,7 @@ private:
             if (type == Type::java || right == Type::java) {
                 javaValue(type, token);
                 javaValue(right, token);
-                module.version = 6;
+                module.version = std::max<std::uint16_t>(module.version, 6);
                 type = Type::java;
             } else if (type != Type::integer && type != Type::string)
                 throw Diagnostic(token.position, "GZ1004: «плюс» применяется к двум строкам или двум целым.");
@@ -317,7 +342,8 @@ private:
 
 Module compile(const Class& source) {
     const std::set<std::string> available{
-        "газан.основа", "майнкрафт.Плагин", "майнкрафт.Игрок", "майнкрафт.события.ВходИгрока"
+        "газан.основа", "майнкрафт.Плагин", "майнкрафт.Игрок", "майнкрафт.события.ВходИгрока",
+        "gazan.core", "minecraft.Plugin", "minecraft.Player"
     };
     std::set<std::string> imports;
     for (const auto& name : source.imports) {
@@ -336,14 +362,14 @@ Module compile(const Class& source) {
         if (handler.kind == HandlerKind::main) {
             if (source.plugin || hasWeb)
                 throw Diagnostic(handler.name.position, "GZ1003: «при запуске» требует отдельного консольного класса.");
-            module.version = 4;
+            module.version = std::max<std::uint16_t>(module.version, 4);
         }
         if (handler.kind == HandlerKind::request) {
             if (source.plugin)
                 throw Diagnostic(handler.name.position, "GZ1003: HTTP-маршрут доступен в обычном классе Gazan.");
             if (!validRoute(handler.name.text))
                 throw Diagnostic(handler.name.position, "GZ1002: укажите «GET /путь» или «POST /путь» с ASCII-путём.");
-            module.version = 3;
+            module.version = std::max<std::uint16_t>(module.version, 3);
         }
         if (!source.plugin && (handler.kind == HandlerKind::command || handler.kind == HandlerKind::join
                                || handler.kind == HandlerKind::event || handler.kind == HandlerKind::callback))
@@ -361,7 +387,7 @@ Module compile(const Class& source) {
         }
         if (!handlers.emplace(handler.kind, handler.name.text).second)
             throw Diagnostic(handler.name.position, "GZ1003: повторный обработчик.");
-        module.methods.push_back(Emitter(module, strings, handler, source.plugin).run());
+        module.methods.push_back(Emitter(module, strings, handler, source.plugin, handler.english).run());
     }
     return module;
 }

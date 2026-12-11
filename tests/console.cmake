@@ -28,6 +28,23 @@ if(NOT status EQUAL 0 OR NOT output MATCHES "Количество аргумен
     message(FATAL_ERROR "Неожиданный вывод терминала. Код ${status}\n${output}\n${errors}")
 endif()
 
+file(COPY "${SOURCE_DIR}/examples/English/Hello.gaz" DESTINATION "${work}")
+execute_process(COMMAND "${installed}" compile "${work}/Hello.gaz" RESULT_VARIABLE status ERROR_VARIABLE errors)
+if(NOT status EQUAL 0)
+    message(FATAL_ERROR "${errors}")
+endif()
+execute_process(COMMAND "${CMAKE_COMMAND}" -E env --unset=GAZAN_VM_JAR "${installed}" run "${work}/Hello.gazc"
+    INPUT_FILE "${work}/stdin.txt" ENCODING UTF-8 RESULT_VARIABLE status OUTPUT_VARIABLE output ERROR_VARIABLE errors)
+if(NOT status EQUAL 0 OR NOT output MATCHES "Hello, Мира!")
+    message(FATAL_ERROR "English console example failed: ${output}\n${errors}")
+endif()
+file(WRITE "${work}/empty.txt" "\n")
+execute_process(COMMAND "${CMAKE_COMMAND}" -E env --unset=GAZAN_VM_JAR "${installed}" run "${work}/Hello.gazc"
+    INPUT_FILE "${work}/empty.txt" ENCODING UTF-8 RESULT_VARIABLE status OUTPUT_VARIABLE output ERROR_VARIABLE errors)
+if(NOT status EQUAL 0 OR NOT output MATCHES "Hello, stranger!")
+    message(FATAL_ERROR "English console condition failed: ${output}\n${errors}")
+endif()
+
 file(WRITE "${work}/Exit.gaz" [=[
 класс Exit:
     при запуске:

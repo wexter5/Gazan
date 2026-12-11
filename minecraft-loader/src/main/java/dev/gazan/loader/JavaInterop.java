@@ -161,7 +161,13 @@ final class JavaInterop implements Gvm.JavaAccess {
         if (!iface.isInterface() || !Modifier.isPublic(iface.getModifiers()))
             throw failure("Требуется открытый интерфейс Java: " + iface.getName());
         if (!(value(name) instanceof String label)) throw failure("Требуется имя обработчика Gazan.");
-        var callback = callbacks.apply(label);
+        int separator = label.indexOf(':');
+        String handler = separator < 0 ? label : label.substring(0, separator);
+        String defaultOverride = separator < 0 ? "" : label.substring(separator + 1);
+        if (separator >= 0 && Arrays.stream(iface.getMethods())
+            .noneMatch(method -> method.isDefault() && method.getName().equals(defaultOverride)))
+            throw failure("Метод интерфейса по умолчанию не найден: " + defaultOverride);
+        var callback = callbacks.apply(handler);
         return Proxy.newProxyInstance(iface.getClassLoader(), new Class<?>[]{iface}, (self, method, args) -> {
             if (method.getDeclaringClass() == Object.class) {
                 return switch (method.getName()) {
@@ -170,7 +176,8 @@ final class JavaInterop implements Gvm.JavaAccess {
                     default -> "Gazan " + iface.getName() + " (" + label + ")";
                 };
             }
-            if (method.isDefault()) return InvocationHandler.invokeDefault(self, method, args);
+            if (method.isDefault() && !method.getName().equals(defaultOverride))
+                return InvocationHandler.invokeDefault(self, method, args);
             Object result = callback.invoke(method.getName(), args == null ? new Object[0] : args);
             var returns = method.getReturnType();
             if (returns == void.class) return null;

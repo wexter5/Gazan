@@ -1,5 +1,5 @@
 source      = { NL }, [ "пакет", qualified, eol ],
-              { "подключить", ( qualified | "класс", id ), eol },
+              { "подключить", ( qualified | ( "класс" | "библиотеку" ), id ), eol },
               [ "открытый" ], "класс", id, [ "наследует", "Плагин" ], ":", eol,
               [ "версия", string, eol ], { handler }, "конец", "класса", eol, EOF ;
 qualified   = id, { ".", id } ;
@@ -21,6 +21,8 @@ statement   = declaration, id, "=", expression
             | "спросить", "модель", string, "с", "запросом", expression
             | "выполнить", expression | "вернуть", expression
             | "запланировать", id, "через", expression, "тиков"
+            | "опубликовать", "ресурс", expression, "значение", expression
+            | "объявить", "разрешение", expression, "для", "операторов"
             | "если", expression, ":", eol, body, [ "иначе", ":", eol, body ], "конец", "если"
             | "напечатать", expression | "завершить", "с", "кодом", expression ;
 declaration = "пусть" | "строка" | "целое" | "логическое" | "Игрок" ;
@@ -29,6 +31,7 @@ term        = atom, { ".", id, [ arguments ] | "[", expression, "]" } ;
 atom        = string | [ "-" ], digits, [ ".", digits ] | "истина" | "ложь" | "ничего" | "тело", "запроса"
             | "читать", "строку" | "число", "аргументов" | "аргумент", digits
             | "создать", "объект", id | "создать", "предмет", term | "материал", id | "текст", "из", term
+            | "открыть", "базу", term | "найти", "ресурс", term | "список", "из", arguments
             | ( "классЯва" | "создатьЯва" | "обработчикЯва" | "типЯва" ), arguments
             | id, [ "получить", "игрока" ] ;
 arguments   = "(", [ expression, { ",", expression } ], ")" ;

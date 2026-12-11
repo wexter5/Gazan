@@ -1,0 +1,12 @@
+public class Hello {
+    on start {
+        print("What is your name?");
+        let name = readLine();
+        if (name == "") {
+            print("Hello, stranger!");
+        } else {
+            print("Hello, " + name + "!");
+        }
+        exit(0);
+    }
+}

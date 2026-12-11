@@ -1,0 +1,19 @@
+public class Notes extends Plugin {
+    version "1.0.0";
+
+    on enable {
+        let db = openDatabase("notes.sqlite");
+        db.execute("CREATE TABLE IF NOT EXISTS notes (id INTEGER PRIMARY KEY, message TEXT)");
+        state.put("db", db);
+    }
+
+    command "note" permission "gazan.notes.write" {
+        if (args.length == 0) {
+            sender.sendMessage("Usage: /note <message>");
+        } else {
+            let db = state.get("db");
+            db.execute("INSERT INTO notes(message) VALUES (?)", joinText(" ", args));
+            sender.sendMessage("Note saved.");
+        }
+    }
+}

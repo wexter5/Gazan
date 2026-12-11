@@ -1,8 +1,74 @@
 {
+  "English plugin": {
+    "body": [
+      "public class ${TM_FILENAME_BASE} extends Plugin {",
+      "    version \"1.0.0\";",
+      "",
+      "    command \"${1:hello}\" {",
+      "        sender.sendMessage(\"${2:Hello!}\");",
+      "    }",
+      "    $0",
+      "}"
+    ],
+    "prefix": [
+      "plugin"
+    ],
+    "description": "Create a Gazan plugin"
+  },
+  "English console app": {
+    "body": [
+      "public class ${TM_FILENAME_BASE} {",
+      "    on start {",
+      "        print(\"${1:Hello!}\");",
+      "        $0",
+      "    }",
+      "}"
+    ],
+    "prefix": [
+      "console"
+    ],
+    "description": "Create a console app"
+  },
+  "English command": {
+    "body": [
+      "command \"${1:hello}\" {",
+      "    sender.sendMessage(\"${2:Hello!}\");",
+      "    $0",
+      "}"
+    ],
+    "prefix": [
+      "command",
+      "cmd"
+    ],
+    "description": "Register a server command"
+  },
+  "English event": {
+    "body": [
+      "on event PlayerJoin as joined {",
+      "    let player = joined.getPlayer();",
+      "    $0",
+      "}"
+    ],
+    "prefix": [
+      "event"
+    ],
+    "description": "Handle a player joining"
+  },
+  "English route": {
+    "body": [
+      "route \"GET ${1:/}\" {",
+      "    reply 200 text \"${2:Hello!}\";",
+      "    $0",
+      "}"
+    ],
+    "prefix": [
+      "route"
+    ],
+    "description": "Add an HTTP route"
+  },
   "Плагин Gazan": {
     "prefix": [
-      "плагин",
-      "plugin"
+      "плагин"
     ],
     "body": [
       "подключить майнкрафт.Плагин",
@@ -24,8 +90,7 @@
   },
   "Команда": {
     "prefix": [
-      "команда",
-      "cmd"
+      "команда"
     ],
     "body": [
       "команда \"${1:привет}\":",
@@ -36,8 +101,7 @@
   },
   "Команда с разрешением": {
     "prefix": [
-      "команда-разрешение",
-      "cmdperm"
+      "команда-разрешение"
     ],
     "body": [
       "команда \"${1:привет}\" разрешение \"${2:gazan.hello}\":",
@@ -48,8 +112,7 @@
   },
   "При входе игрока": {
     "prefix": [
-      "вход",
-      "join"
+      "вход"
     ],
     "body": [
       "при событии ВходИгрока как событие:",
@@ -78,29 +141,25 @@
   },
   "Отправить сообщение": {
     "prefix": [
-      "отправить",
-      "msg"
+      "отправить"
     ],
     "body": "${1:отправитель} отправить сообщение \"${2:Привет!}\"$0"
   },
   "Случайная телепортация": {
     "prefix": [
-      "ртп",
-      "rtp"
+      "ртп"
     ],
     "body": "отправитель телепортироваться случайно в радиусе ${1:500}$0"
   },
   "Телепортация на спавн": {
     "prefix": [
-      "спавн",
-      "spawn"
+      "спавн"
     ],
     "body": "отправитель телепортироваться на спавн$0"
   },
   "HTTP-маршрут": {
     "prefix": [
-      "маршрут",
-      "route"
+      "маршрут"
     ],
     "body": [
       "при запросе \"${1:GET} ${2:/}\":",
@@ -112,8 +171,7 @@
   },
   "ИИ-маршрут": {
     "prefix": [
-      "ии-маршрут",
-      "ai-route"
+      "ии-маршрут"
     ],
     "body": [
       "при запросе \"POST ${1:/api/ai}\":",
@@ -125,8 +183,7 @@
   },
   "Консольная программа": {
     "prefix": [
-      "консоль",
-      "console"
+      "консоль"
     ],
     "body": [
       "класс ${TM_FILENAME_BASE}:",

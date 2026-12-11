@@ -114,7 +114,7 @@ public final class Gvm {
         try (var in = new DataInputStream(new ByteArrayInputStream(bytes))) {
             if (in.readInt() != 0x47415A43) throw invalid();
             int version = in.readUnsignedShort();
-            if (version < 1 || version > 6) throw invalid();
+            if (version < 1 || version > 7) throw invalid();
             String name = string(in);
             if (name.isEmpty()) throw invalid();
             string(in); // Пакет.
@@ -144,6 +144,7 @@ public final class Gvm {
                         throw invalid();
                 } else if (kind == Kind.CALLBACK) {
                     if ((!label.matches("[a-zа-яё0-9_-]{1,32}")
+                         && !label.matches("[a-zA-Z_][a-zA-Z_0-9]{0,63}")
                          && !(label.length() <= 240 && label.matches("[a-zA-Zа-яА-ЯёЁ_][a-zA-Zа-яА-ЯёЁ_0-9]*\\.[a-zA-Zа-яА-ЯёЁ_][a-zA-Zа-яА-ЯёЁ_0-9]*")))
                         || !permission.isEmpty()) throw invalid();
                 } else if (!label.isEmpty() || !permission.isEmpty()) {
@@ -234,7 +235,10 @@ public final class Gvm {
             int n = instruction.argument;
             if (instruction.line <= 0 || (op >= 6 && op <= 20 && op != 14 && op != 15 && op != 17 && n != 0))
                 throw invalid();
-            if (op >= 21 && (version < 5 || handler.kind == Kind.MAIN || handler.kind == Kind.REQUEST))
+            if (op >= 21 && op < 33 && (version < 5 || handler.kind == Kind.MAIN || handler.kind == Kind.REQUEST))
+                throw invalid();
+            if ((op == 33 || op == 34) && (version < 5 || handler.kind == Kind.REQUEST
+                || (version < 7 && handler.kind == Kind.MAIN)))
                 throw invalid();
             switch (op) {
                 case 1 -> {
@@ -347,6 +351,12 @@ public final class Gvm {
                     javaValue(stack);
                     if (!stack.isEmpty()) throw invalid();
                 }
+                case 35 -> {
+                    if (version < 7 || n < 0 || n > 1) throw invalid();
+                    javaValue(stack);
+                    javaValue(stack);
+                    stack.push(Type.BOOLEAN);
+                }
                 case 33, 34 -> {
                     if (op == 33) {
                         var type = pop(stack);
@@ -450,11 +460,16 @@ public final class Gvm {
                     case 31 -> stack.removeLast();
                     case 32 -> { return java(host).value(stack.removeLast()); }
                     case 33 -> {
-                        Object condition = java(host).value(stack.removeLast());
+                        Object condition = unwrap(host, stack.removeLast());
                         if (!(condition instanceof Boolean bit)) throw new IllegalStateException("Условие должно быть логическим.");
                         if (!bit) pc = n - 1;
                     }
                     case 34 -> pc = n - 1;
+                    case 35 -> {
+                        Object right = unwrap(host, stack.removeLast());
+                        Object left = unwrap(host, stack.removeLast());
+                        stack.add(Objects.equals(left, right) != (n == 1));
+                    }
                     default -> throw new AssertionError();
                 }
             } catch (RuntimeException error) {
@@ -468,6 +483,10 @@ public final class Gvm {
         var args = new Object[count];
         for (int i = count - 1; i >= 0; i--) args[i] = stack.removeLast();
         return args;
+    }
+
+    private static Object unwrap(Host host, Object value) {
+        return host.javaAccess() == null ? value : host.javaAccess().value(value);
     }
 
     private static JavaAccess java(Host host) {
