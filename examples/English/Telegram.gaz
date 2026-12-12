@@ -1,0 +1,13 @@
+public class Telegram {
+    on start {
+        if (argCount() == 0) {
+            print(telegramGetMe());
+        } else {
+            if (argCount() == 1) {
+                print(telegramUpdates(arg(1)));
+            } else {
+                print(telegramSend(arg(1), arg(2)));
+            }
+        }
+    }
+}

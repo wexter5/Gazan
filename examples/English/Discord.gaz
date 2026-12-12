@@ -1,0 +1,13 @@
+public class Discord {
+    on start {
+        if (argCount() == 0) {
+            print(discordGetMe());
+        } else {
+            if (argCount() == 1) {
+                print(discordMessages(arg(1)));
+            } else {
+                print(discordSend(arg(1), arg(2)));
+            }
+        }
+    }
+}

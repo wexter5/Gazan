@@ -1,5 +1,6 @@
 #pragma once
 
+#include <array>
 #include <cstdint>
 #include <filesystem>
 #include <istream>
@@ -32,8 +33,18 @@ std::vector<Token> lex(const std::string& source);
 
 enum class Type { infer, string, integer, boolean, player, java };
 enum class HandlerKind : std::uint8_t { enable, disable, command, join, request, main, event, callback };
-enum class StatementKind { define, log, send, spawn, randomTeleport, reply, modelReply, print, exit, evaluate, result, condition };
-enum class TermKind { atom, javaClass, construct, proxy, cast, method, field, index, group, compare };
+enum class StatementKind { define, log, send, spawn, randomTeleport, reply, modelReply, print, exit, evaluate, result, condition, assign, whileLoop, repeat };
+enum class TermKind { atom, javaClass, construct, proxy, cast, method, field, index, group, compare, botCall };
+
+struct BotFunction {
+    std::string_view name;
+    unsigned arity;
+};
+// Bytecode operand indexes. Append new functions to preserve existing IDs.
+inline constexpr std::array botFunctions{
+    BotFunction{"discordGetMe", 0}, BotFunction{"discordSend", 2}, BotFunction{"discordMessages", 1},
+    BotFunction{"telegramGetMe", 0}, BotFunction{"telegramSend", 2}, BotFunction{"telegramUpdates", 1}
+};
 struct Expression;
 struct Term {
     Token token;
@@ -78,7 +89,8 @@ struct Class {
 Class parse(std::vector<Token> tokens);
 
 enum class Op : std::uint8_t { string = 1, integer, boolean, load, store, player, add, log, send, halt, spawn, randomTeleport, requestBody, reply, modelReply, argumentCount, argument, input, print, exit,
-    javaClass, javaNew, javaProxy, javaCast, javaCall, javaField, javaIndex, javaContext, javaNull, javaDecimal, discard, result, jumpFalse, jump, compare };
+    javaClass, javaNew, javaProxy, javaCast, javaCall, javaField, javaIndex, javaContext, javaNull, javaDecimal, discard, result, jumpFalse, jump, compare, botCall, assign, loopStart, loopBack };
+inline constexpr std::array<std::string_view, 6> comparisons{"==", "!=", "<", "<=", ">", ">="};
 struct Instruction {
     Op op;
     std::uint32_t operand;

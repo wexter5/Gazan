@@ -13,6 +13,7 @@ public final class Gvm {
 
     public enum Kind { ENABLE, DISABLE, COMMAND, JOIN, REQUEST, MAIN, EVENT, CALLBACK }
     private enum Type { STRING, INTEGER, BOOLEAN, RECIPIENT, JAVA }
+    private static final int[] BOT_ARITIES = {0, 2, 1, 0, 2, 1};
 
     private record Instruction(int opcode, int argument, int line) {}
 
@@ -114,7 +115,7 @@ public final class Gvm {
         try (var in = new DataInputStream(new ByteArrayInputStream(bytes))) {
             if (in.readInt() != 0x47415A43) throw invalid();
             int version = in.readUnsignedShort();
-            if (version < 1 || version > 7) throw invalid();
+            if (version < 1 || version > 8) throw invalid();
             String name = string(in);
             if (name.isEmpty()) throw invalid();
             string(in); // Пакет.
@@ -224,6 +225,7 @@ public final class Gvm {
         boolean hasTeleport = false;
         boolean hasReply = false;
         var incoming = new HashMap<Integer, Type[]>();
+        var loopEntries = new HashMap<Integer, Type[]>();
         for (int i = 0; i < code.size(); i++) {
             var branch = incoming.get(i);
             if (branch != null) {
@@ -235,7 +237,8 @@ public final class Gvm {
             int n = instruction.argument;
             if (instruction.line <= 0 || (op >= 6 && op <= 20 && op != 14 && op != 15 && op != 17 && n != 0))
                 throw invalid();
-            if (op >= 21 && op < 33 && (version < 5 || handler.kind == Kind.MAIN || handler.kind == Kind.REQUEST))
+            if (op >= 21 && op < 33 && (version < 5 || (handler.kind == Kind.MAIN && (op != 31 || version < 8))
+                || handler.kind == Kind.REQUEST))
                 throw invalid();
             if ((op == 33 || op == 34) && (version < 5 || handler.kind == Kind.REQUEST
                 || (version < 7 && handler.kind == Kind.MAIN)))
@@ -352,10 +355,32 @@ public final class Gvm {
                     if (!stack.isEmpty()) throw invalid();
                 }
                 case 35 -> {
-                    if (version < 7 || n < 0 || n > 1) throw invalid();
-                    javaValue(stack);
-                    javaValue(stack);
+                    if (version < 7 || n < 0 || n > (version >= 8 ? 5 : 1)) throw invalid();
+                    if (n <= 1) {
+                        javaValue(stack);
+                        javaValue(stack);
+                    } else if (pop(stack) != Type.INTEGER || pop(stack) != Type.INTEGER) throw invalid();
                     stack.push(Type.BOOLEAN);
+                }
+                case 36 -> {
+                    if (version < 8 || handler.kind != Kind.MAIN || n < 0 || n >= BOT_ARITIES.length) throw invalid();
+                    for (int arg = 0; arg < BOT_ARITIES[n]; arg++)
+                        if (pop(stack) != Type.STRING) throw invalid();
+                    stack.push(Type.STRING);
+                }
+                case 37 -> {
+                    if (version < 8 || handler.kind == Kind.REQUEST || n < 0 || n >= locals.length
+                        || locals[n] == null || pop(stack) != locals[n]) throw invalid();
+                }
+                case 38 -> {
+                    if (version < 8 || handler.kind == Kind.REQUEST || n != 0 || !stack.isEmpty()) throw invalid();
+                    loopEntries.put(i, locals.clone());
+                }
+                case 39 -> {
+                    var entry = loopEntries.get(n);
+                    if (!stack.isEmpty() || entry == null) throw invalid();
+                    for (int slot = 0; slot < locals.length; slot++)
+                        if (entry[slot] != null && entry[slot] != locals[slot]) throw invalid();
                 }
                 case 33, 34 -> {
                     if (op == 33) {
@@ -385,10 +410,13 @@ public final class Gvm {
         var locals = new Object[handler.localCount];
         var stack = new ArrayList<Object>(16);
         int output = 0;
+        boolean teleported = false;
+        int remaining = handler.kind == Kind.MAIN ? 100_000 : 10_000;
         for (int pc = 0; pc < handler.instructions.size(); pc++) {
             var instruction = handler.instructions.get(pc);
             int n = instruction.argument;
             try {
+                if (--remaining < 0) throw new IllegalStateException("Instruction limit exceeded.");
                 switch (instruction.opcode) {
                     case 1 -> stack.add(constants.get(n));
                     case 2 -> stack.add(n);
@@ -421,8 +449,12 @@ public final class Gvm {
                         else send(stack.removeLast(), message);
                     }
                     case 10 -> { return null; }
-                    case 11 -> travel(host).spawn();
-                    case 12 -> travel(host).random((Integer) stack.removeLast());
+                    case 11, 12 -> {
+                        if (teleported) throw new IllegalStateException("Only one teleport is allowed per handler.");
+                        teleported = true;
+                        if (instruction.opcode == 11) travel(host).spawn();
+                        else travel(host).random((Integer) stack.removeLast());
+                    }
                     case 13 -> stack.add(host.request().body());
                     case 14 -> host.request().reply(n >>> 8, n & 255, (String) stack.removeLast());
                     case 15 -> host.request().ask(constants.get(n), (String) stack.removeLast());
@@ -468,8 +500,20 @@ public final class Gvm {
                     case 35 -> {
                         Object right = unwrap(host, stack.removeLast());
                         Object left = unwrap(host, stack.removeLast());
-                        stack.add(Objects.equals(left, right) != (n == 1));
+                        stack.add(switch (n) {
+                            case 0 -> Objects.equals(left, right);
+                            case 1 -> !Objects.equals(left, right);
+                            case 2 -> (Integer) left < (Integer) right;
+                            case 3 -> (Integer) left <= (Integer) right;
+                            case 4 -> (Integer) left > (Integer) right;
+                            case 5 -> (Integer) left >= (Integer) right;
+                            default -> throw new AssertionError();
+                        });
                     }
+                    case 36 -> throw new IllegalStateException("Use gazan run for standalone bot programs.");
+                    case 37 -> locals[n] = stack.removeLast();
+                    case 38 -> {}
+                    case 39 -> pc = n - 1;
                     default -> throw new AssertionError();
                 }
             } catch (RuntimeException error) {

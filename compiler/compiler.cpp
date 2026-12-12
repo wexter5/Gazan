@@ -57,13 +57,14 @@ private:
     bool hasReply = false;
     bool exited = false;
     bool hasBranches = false;
+    unsigned loopDepth = 0;
 
     void statements(const std::vector<Statement>& body) {
         for (const auto& statement : body) {
             if (exited) throw Diagnostic(statement.name.position, "GZ1003: после завершения программы есть инструкции.");
             if (statement.kind == StatementKind::spawn || statement.kind == StatementKind::randomTeleport) {
-                if (handler.kind != HandlerKind::command || hasTeleport)
-                    throw Diagnostic(statement.name.position, "GZ1003: телепортация допускается один раз в команде.");
+                if (handler.kind != HandlerKind::command || hasTeleport || loopDepth > 0)
+                    throw Diagnostic(statement.name.position, "GZ1003: телепортация допускается один раз в команде вне цикла.");
                 if (statement.kind == StatementKind::randomTeleport) {
                     requireType(Type::integer, expression(statement.expression), statement.expression.terms.front().token);
                     emit(Op::randomTeleport, 0, statement.name);
@@ -72,6 +73,10 @@ private:
                 }
                 hasTeleport = true;
                 if (module.version < 2) module.version = 2;
+                continue;
+            }
+            if (statement.kind == StatementKind::whileLoop || statement.kind == StatementKind::repeat) {
+                loop(statement);
                 continue;
             }
             const auto& first = statement.expression.terms.front().token;
@@ -92,20 +97,27 @@ private:
                     || statement.name.text == handler.eventVariable || locals.contains(statement.name.text)
                     || parameters.contains(statement.name.text))
                     throw Diagnostic(statement.name.position, "GZ1003: имя уже занято.");
-                if (nextSlot == 512)
-                    throw Diagnostic(statement.name.position, "GZ1005: слишком много переменных.");
-                const auto slot = nextSlot++;
+                const auto slot = allocate(statement.name);
                 locals.emplace(statement.name.text, Local{type, slot});
                 emit(Op::store, slot, statement.name);
+            } else if (statement.kind == StatementKind::assign) {
+                const auto local = locals.find(statement.name.text);
+                if (local == locals.end())
+                    throw Diagnostic(statement.name.position, "GZ1003: assignment requires a declared local variable.");
+                requireType(local->second.type, type, first);
+                module.version = 8;
+                emit(Op::assign, local->second.slot, statement.name);
             } else if (statement.kind == StatementKind::evaluate || statement.kind == StatementKind::result) {
-                serverOnly(statement.name);
+                const bool consoleBot = handler.kind == HandlerKind::main && statement.kind == StatementKind::evaluate
+                    && statement.expression.terms.size() == 1 && statement.expression.terms.front().kind == TermKind::botCall;
+                if (!consoleBot) serverOnly(statement.name);
                 if (statement.kind == StatementKind::result && handler.kind != HandlerKind::callback)
                     throw Diagnostic(statement.name.position, "GZ1003: «вернуть» доступно только в «при вызове».");
                 javaValue(type, first);
                 emit(statement.kind == StatementKind::result ? Op::result : Op::discard, 0, statement.name);
             } else if (statement.kind == StatementKind::condition) {
                 if (!english || handler.kind != HandlerKind::main) serverOnly(statement.name);
-                else module.version = 7;
+                else module.version = std::max<std::uint16_t>(module.version, 7);
                 if (type != Type::java) requireType(Type::boolean, type, first);
                 hasBranches = true;
                 const auto skip = jump(Op::jumpFalse, statement.name);
@@ -153,6 +165,48 @@ private:
                 }
             }
         }
+    }
+
+    std::uint32_t allocate(const Token& token) {
+        if (nextSlot == 512) throw Diagnostic(token.position, "GZ1005: слишком много переменных.");
+        return nextSlot++;
+    }
+
+    void loop(const Statement& statement) {
+        const auto& token = statement.name;
+        if (handler.kind == HandlerKind::request)
+            throw Diagnostic(token.position, "GZ1002: loops are available in console and plugin handlers.");
+        module.version = 8;
+        hasBranches = true;
+        const bool repeat = statement.kind == StatementKind::repeat;
+        std::uint32_t counter = 0;
+        if (repeat) {
+            requireType(Type::integer, expression(statement.expression), token);
+            counter = allocate(token);
+            emit(Op::store, counter, token);
+        }
+        const auto start = static_cast<std::uint32_t>(method.code.size());
+        emit(Op::loopStart, 0, token);
+        if (repeat) {
+            emit(Op::load, counter, token);
+            emit(Op::integer, 0, token);
+            emit(Op::compare, 4, token);
+        } else {
+            const auto type = expression(statement.expression);
+            if (type != Type::java) requireType(Type::boolean, type, token);
+        }
+        const auto end = jump(Op::jumpFalse, token);
+        ++loopDepth;
+        scoped(statement.yes);
+        --loopDepth;
+        if (repeat) {
+            emit(Op::load, counter, token);
+            emit(Op::integer, std::bit_cast<std::uint32_t>(std::int32_t{-1}), token);
+            emit(Op::add, 0, token);
+            emit(Op::assign, counter, token);
+        }
+        emit(Op::loopBack, start, token);
+        target(end);
     }
 
     void scoped(const std::vector<Statement>& body) {
@@ -225,10 +279,28 @@ private:
         const auto& token = value.token;
         if (value.kind == TermKind::group) return expression(value.args[0]);
         if (value.kind == TermKind::compare) {
-            for (const auto& operand : value.args) javaValue(expression(operand), token);
-            module.version = 7;
-            emit(Op::compare, token.text == "!=", token);
+            const auto comparison = std::find(comparisons.begin(), comparisons.end(), token.text) - comparisons.begin();
+            for (const auto& operand : value.args) {
+                const auto type = expression(operand);
+                if (comparison < 2) javaValue(type, token);
+                else requireType(Type::integer, type, token);
+            }
+            module.version = std::max<std::uint16_t>(module.version, comparison < 2 ? 7 : 8);
+            emit(Op::compare, static_cast<std::uint32_t>(comparison), token);
             return Type::boolean;
+        }
+        if (value.kind == TermKind::botCall) {
+            if (handler.kind != HandlerKind::main)
+                throw Diagnostic(token.position, "GZ1002: '" + token.text + "' is only available in on start.");
+            const auto function = std::find_if(botFunctions.begin(), botFunctions.end(),
+                [&](const BotFunction& entry) { return entry.name == token.text; });
+            if (value.args.size() != function->arity)
+                throw Diagnostic(token.position, "GZ1002: '" + token.text + "' expects "
+                    + std::to_string(function->arity) + " string arguments.");
+            for (const auto& arg : value.args) requireType(Type::string, expression(arg), arg.terms.front().token);
+            module.version = 8;
+            emit(Op::botCall, static_cast<std::uint32_t>(function - botFunctions.begin()), token);
+            return Type::string;
         }
         if (value.kind != TermKind::atom) {
             serverOnly(token);
@@ -248,7 +320,7 @@ private:
                     break;
                 case TermKind::field: emit(Op::javaField, intern(token), token); break;
                 case TermKind::index: emit(Op::javaIndex, 0, token); break;
-                case TermKind::atom: case TermKind::group: case TermKind::compare: break;
+                case TermKind::atom: case TermKind::group: case TermKind::compare: case TermKind::botCall: break;
             }
             return Type::java;
         }

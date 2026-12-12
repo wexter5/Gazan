@@ -82,6 +82,7 @@ void verify(const Module& module, const Method& method) {
         if (pop() == Type::player) invalid();
     };
     std::map<std::size_t, std::vector<Type>> incoming;
+    std::map<std::size_t, std::vector<Type>> loopEntries;
     const auto merge = [](auto& into, const auto& from) {
         for (std::size_t slot = 0; slot < into.size(); ++slot)
             if (into[slot] != from[slot]) into[slot] = Type::infer;
@@ -97,7 +98,8 @@ void verify(const Module& module, const Method& method) {
         if (!line || line > INT32_MAX || (op >= Op::player && op <= Op::exit
             && op != Op::reply && op != Op::modelReply && op != Op::argument && argument != 0)) invalid();
         if (op >= Op::javaClass && op < Op::jumpFalse && (module.version < 5
-            || method.kind == HandlerKind::main || method.kind == HandlerKind::request)) invalid();
+            || (method.kind == HandlerKind::main && (op != Op::discard || module.version < 8))
+            || method.kind == HandlerKind::request)) invalid();
         if ((op == Op::jumpFalse || op == Op::jump) && (module.version < 5 || method.kind == HandlerKind::request
             || (module.version < 7 && method.kind == HandlerKind::main))) invalid();
         switch (op) {
@@ -232,11 +234,34 @@ void verify(const Module& module, const Method& method) {
                 break;
             }
             case Op::compare:
-                if (module.version < 7 || argument > 1) invalid();
-                javaValue();
-                javaValue();
+                if (module.version < 7 || argument >= comparisons.size() || (argument > 1 && module.version < 8)) invalid();
+                if (argument <= 1) {
+                    javaValue();
+                    javaValue();
+                } else if (pop() != Type::integer || pop() != Type::integer) invalid();
                 stack.push_back(Type::boolean);
                 break;
+            case Op::botCall:
+                if (module.version < 8 || method.kind != HandlerKind::main || argument >= botFunctions.size()) invalid();
+                for (unsigned index = 0; index < botFunctions[argument].arity; ++index)
+                    if (pop() != Type::string) invalid();
+                stack.push_back(Type::string);
+                break;
+            case Op::assign:
+                if (module.version < 8 || method.kind == HandlerKind::request || argument >= locals.size()
+                    || locals[argument] == Type::infer || pop() != locals[argument]) invalid();
+                break;
+            case Op::loopStart:
+                if (module.version < 8 || method.kind == HandlerKind::request || argument || !stack.empty()) invalid();
+                loopEntries.emplace(i, locals);
+                break;
+            case Op::loopBack: {
+                const auto entry = loopEntries.find(argument);
+                if (!stack.empty() || entry == loopEntries.end()) invalid();
+                for (std::size_t slot = 0; slot < locals.size(); ++slot)
+                    if (entry->second[slot] != Type::infer && entry->second[slot] != locals[slot]) invalid();
+                break;
+            }
             case Op::halt:
                 if (!stack.empty() || i + 1 != method.code.size()) invalid();
                 break;
@@ -326,7 +351,7 @@ Module read(std::istream& in) {
     const auto version = reader.number(2);
     auto name = reader.string();
     auto package = reader.string();
-    if (version < 1 || version > 7) invalid();
+    if (version < 1 || version > 8) invalid();
     auto pluginVersion = version >= 6 ? reader.string() : std::string{};
     if (pluginVersion.size() > 64 || pluginVersion.find_first_of("\n\t") != std::string::npos) invalid();
     Module module{std::move(name), std::move(package), table(reader, 32), table(reader, 4096), {},
@@ -363,7 +388,7 @@ Module read(std::istream& in) {
 void inspect(std::ostream& out, const Module& module) {
     static constexpr std::array names{"", "STRING", "INTEGER", "BOOLEAN", "LOAD", "STORE",
         "PLAYER", "ADD", "LOG", "SEND", "HALT", "SPAWN", "RANDOM_TELEPORT", "REQUEST_BODY", "REPLY", "MODEL_REPLY", "ARG_COUNT", "ARG", "READ_LINE", "PRINT", "EXIT",
-        "JAVA_CLASS", "JAVA_NEW", "JAVA_PROXY", "JAVA_CAST", "JAVA_CALL", "JAVA_FIELD", "JAVA_INDEX", "JAVA_CONTEXT", "JAVA_NULL", "JAVA_DECIMAL", "DISCARD", "RETURN", "JUMP_FALSE", "JUMP", "COMPARE"};
+        "JAVA_CLASS", "JAVA_NEW", "JAVA_PROXY", "JAVA_CAST", "JAVA_CALL", "JAVA_FIELD", "JAVA_INDEX", "JAVA_CONTEXT", "JAVA_NULL", "JAVA_DECIMAL", "DISCARD", "RETURN", "JUMP_FALSE", "JUMP", "COMPARE", "BOT_CALL", "ASSIGN", "LOOP_START", "LOOP_BACK"};
     static constexpr std::array kinds{"включение", "выключение", "команда", "вход игрока", "HTTP-маршрут", "запуск", "событие Java", "вызов Java"};
     out << "GAZC " << module.version << " — " << module.name << '\n';
     if (!module.pluginVersion.empty()) out << "Версия плагина " << module.pluginVersion << '\n';
@@ -373,6 +398,9 @@ void inspect(std::ostream& out, const Module& module) {
             out << "  " << line << "  " << names[static_cast<unsigned>(op)];
             if (op == Op::integer) out << ' ' << std::bit_cast<std::int32_t>(operand);
             else if (op <= Op::store || op == Op::modelReply || op == Op::argument) out << ' ' << operand;
+            else if (op == Op::compare) out << ' ' << comparisons[operand];
+            else if (op == Op::assign || op == Op::loopBack) out << ' ' << operand;
+            else if (op == Op::botCall) out << ' ' << botFunctions[operand].name;
             else if (op == Op::reply) out << ' ' << (operand >> 8) << ' ' << (operand & 255);
             else if (op == Op::javaCall) out << ' ' << module.constants[operand >> 8] << ' ' << (operand & 255);
             else if (op == Op::javaField || op == Op::javaDecimal) out << ' ' << module.constants[operand];

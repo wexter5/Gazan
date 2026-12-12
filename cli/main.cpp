@@ -1,7 +1,8 @@
 #include "compiler/gazan.hpp"
+#include "vm/native.hpp"
 
 #include <algorithm>
-#include <cstdlib>
+#include <charconv>
 #include <fstream>
 #include <iostream>
 #include <random>
@@ -9,10 +10,7 @@
 #include <sstream>
 
 #ifdef _WIN32
-#include <process.h>
 #include <windows.h>
-#else
-#include <unistd.h>
 #endif
 
 namespace {
@@ -119,94 +117,26 @@ void compileFile(const fs::path& path, bool save) {
     }
 }
 
-fs::path installedJar() {
-#ifdef _WIN32
-    std::wstring name(32768, L'\0');
-    const auto length = GetModuleFileNameW(nullptr, name.data(), static_cast<DWORD>(name.size()));
-    if (length == 0 || length == name.size()) return {};
-    name.resize(length);
-    return fs::path(name).parent_path() / "GazanLoader.jar";
-#elif defined(__linux__)
-    std::error_code error;
-    const auto executable = fs::read_symlink("/proc/self/exe", error);
-    if (error) return {};
-    return executable.parent_path() / "GazanLoader.jar";
-#else
-    return {};
-#endif
-}
-
-#ifdef _WIN32
-std::wstring quoteArgument(const std::wstring& argument) {
-    std::wstring quoted(1, L'"');
-    std::size_t slashes = 0;
-    for (wchar_t character : argument) {
-        if (character == L'\\') {
-            ++slashes;
-            continue;
-        }
-        quoted.append(character == L'"' ? 2 * slashes + 1 : slashes, L'\\');
-        quoted.push_back(character);
-        slashes = 0;
-    }
-    quoted.append(2 * slashes, L'\\');
-    quoted.push_back(L'"');
-    return quoted;
-}
-#endif
-
-int execute(const std::vector<fs::path>& args) {
-#ifdef _WIN32
-    const auto length = GetEnvironmentVariableW(L"GAZAN_VM_JAR", nullptr, 0);
-    std::wstring value(length, L'\0');
-    if (length != 0 && GetEnvironmentVariableW(L"GAZAN_VM_JAR", value.data(), length) == length - 1)
-        value.resize(length - 1);
-    else
-        value.clear();
-    const auto* configured = value.empty() ? nullptr : value.c_str();
-#else
-    const auto* configured = std::getenv("GAZAN_VM_JAR");
-#endif
-    auto jar = configured ? fs::path(configured) : installedJar();
-    if (!configured && !fs::is_regular_file(jar)) jar = "GazanLoader.jar";
-    if (!fs::is_regular_file(jar)) {
-        throw std::runtime_error("Положите GazanLoader.jar рядом с компилятором или задайте GAZAN_VM_JAR.");
-    }
-
-    using Argument = fs::path::value_type;
-    std::vector<fs::path> command{"java", "-jar", fs::absolute(jar)};
-    if (args[0] == "serve") command.emplace_back("--serve");
-    command.insert(command.end(), args.begin() + 1, args.end());
-    std::vector<std::basic_string<Argument>> native;
-    native.reserve(command.size());
-    for (const auto& argument : command) {
-#ifdef _WIN32
-        native.push_back(quoteArgument(argument.native()));
-#else
-        native.push_back(argument.native());
-#endif
-    }
-
-#ifdef _WIN32
-    std::vector<const Argument*> argv;
-    for (const auto& argument : native) argv.push_back(argument.c_str());
-    argv.push_back(nullptr);
-    const auto result = _wspawnvp(_P_WAIT, L"java.exe", argv.data());
-    if (result != -1) return static_cast<int>(result);
-#else
-    std::vector<Argument*> argv;
-    for (auto& argument : native) argv.push_back(argument.data());
-    argv.push_back(nullptr);
-    execvp("java", argv.data());
-#endif
-    throw std::runtime_error("Не удалось запустить Java. Проверьте PATH.");
-}
-
 int run(const std::vector<fs::path>& args) {
     if (args.size() == 1 && args[0] == "version") {
-        std::cout << "Gazan 0.7.0 (GAZC 1–7)\n";
+        std::cout << "Gazan 0.8.0 (GAZC 1–8)\n";
     } else if (args.size() >= 2 && (args[0] == "run" || (args[0] == "serve" && args.size() <= 3))) {
-        return execute(args);
+        std::ifstream input(args[1], std::ios::binary);
+        if (!input) throw std::runtime_error("Не удалось открыть «" + utf8(args[1]) + "».");
+        const auto module = gazan::read(input);
+        if (args[0] == "serve") {
+            unsigned port = 8080;
+            if (args.size() == 3) {
+                const auto text = utf8(args[2]);
+                const auto parsed = std::from_chars(text.data(), text.data() + text.size(), port);
+                if (parsed.ec != std::errc{} || parsed.ptr != text.data() + text.size() || port > 65535)
+                    throw std::runtime_error("Порт должен быть от 0 до 65535.");
+            }
+            return gazan::serve(module, port, std::cout, std::cerr);
+        }
+        std::vector<std::string> arguments;
+        std::transform(args.begin() + 2, args.end(), std::back_inserter(arguments), utf8);
+        return gazan::runConsole(module, arguments, std::cin, std::cout);
     } else if (args.size() == 2 && args[0] == "inspect") {
         std::ifstream input(args[1], std::ios::binary);
         if (!input) throw std::runtime_error("Не удалось открыть «" + utf8(args[1]) + "».");

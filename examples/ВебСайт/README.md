@@ -1,13 +1,13 @@
 # Сайт и HTTP API на Gazan
 
-Пример собирается компилятором Gazan 0.3 и запускается на Java 21.
+Пример собирается и запускается нативным CLI Gazan 0.8.
 
 ```sh
 gazan compile examples/ВебСайт/ВебСайт.gaz
-java -jar minecraft-loader/build/libs/GazanLoader.jar --serve examples/ВебСайт/ВебСайт.gazc 8080
+gazan serve examples/ВебСайт/ВебСайт.gazc 8080
 ```
 
-Команда `gazan serve examples/ВебСайт/ВебСайт.gazc 8080` делает то же самое, если Java 21 доступна через PATH, а `GAZAN_VM_JAR` указывает на GazanLoader.jar. По умолчанию порт — 8080. Порт 0 позволяет операционной системе выбрать свободный порт, который появится в журнале.
+Порт по умолчанию — 8080. Порт 0 позволяет операционной системе выбрать свободный порт, который появится в журнале.
 
 | Запрос | Результат |
 | --- | --- |
@@ -24,7 +24,7 @@ java -jar minecraft-loader/build/libs/GazanLoader.jar --serve examples/ВебС�
 
 ```powershell
 $env:GAZAN_OLLAMA = '1'
-java -jar minecraft-loader/build/libs/GazanLoader.jar --serve examples/ВебСайт/ВебСайт.gazc 8080
+gazan serve examples/ВебСайт/ВебСайт.gazc 8080
 ```
 
 Из второго терминала отправьте запрос:

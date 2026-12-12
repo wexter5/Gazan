@@ -148,8 +148,17 @@ private:
 
     Statement englishStatement(const Handler& handler, unsigned depth) {
         Statement result{StatementKind::evaluate, current(), Type::infer, {}, 0, {}, {}};
+        if (match("while") || match("repeat")) {
+            if (depth == 32) fail("at most 32 nested blocks");
+            result.kind = result.name.text == "while" ? StatementKind::whileLoop : StatementKind::repeat;
+            expect("(");
+            result.expression = expression(handler);
+            expect(")");
+            result.yes = englishBlock(handler, depth + 1);
+            return result;
+        }
         if (match("if")) {
-            if (depth == 32) fail("at most 32 nested conditions");
+            if (depth == 32) fail("at most 32 nested blocks");
             result.kind = StatementKind::condition;
             expect("(");
             result.expression = expression(handler);
@@ -165,6 +174,11 @@ private:
             if (keyword == "string") result.type = Type::string;
             if (keyword == "int") result.type = Type::integer;
             if (keyword == "bool") result.type = Type::boolean;
+            result.name = identifier();
+            expect("=");
+        } else if (current().kind == TokenKind::word && cursor + 1 < tokens.size()
+            && tokens[cursor + 1].kind == TokenKind::punctuation && tokens[cursor + 1].text == "=") {
+            result.kind = StatementKind::assign;
             result.name = identifier();
             expect("=");
         } else if (match("return")) result.kind = StatementKind::result;
@@ -417,6 +431,9 @@ private:
             else if (origin.text == "newJava") value = {origin, TermKind::construct, std::move(args)};
             else if (origin.text == "javaProxy") value = {origin, TermKind::proxy, std::move(args)};
             else if (origin.text == "javaCast") value = {origin, TermKind::cast, std::move(args)};
+            else if (std::any_of(botFunctions.begin(), botFunctions.end(),
+                [&](const BotFunction& function) { return function.name == origin.text; }))
+                value = {origin, TermKind::botCall, std::move(args)};
             else if (handler.kind == HandlerKind::main && origin.text == "arg" && args.size() == 1
                 && args[0].terms.size() == 1 && args[0].terms[0].kind == TermKind::atom
                 && args[0].terms[0].token.kind == TokenKind::number) {
@@ -521,7 +538,8 @@ private:
         if (depth > 48) fail("не более 48 вложенных выражений");
         Expression result;
         do { result.terms.push_back(term(handler, depth)); } while (match("плюс") || match("+"));
-        if (english && (current().text == "==" || current().text == "!=") && current().kind == TokenKind::punctuation) {
+        if (english && current().kind == TokenKind::punctuation
+            && std::find(comparisons.begin(), comparisons.end(), current().text) != comparisons.end()) {
             const auto op = tokens[cursor++];
             Expression right;
             do { right.terms.push_back(term(handler, depth)); } while (match("+"));

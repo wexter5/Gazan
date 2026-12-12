@@ -1,0 +1,17 @@
+public class Loops {
+    on start {
+        let i = 0;
+        let total = 0;
+        while (i < 4) {
+            let value = i;
+            repeat (2) {
+                total = total + value;
+            }
+            i = i + 1;
+        }
+        repeat (0) {
+            print("unexpected");
+        }
+        print(total);
+    }
+}

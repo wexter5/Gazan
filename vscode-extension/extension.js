@@ -14,7 +14,8 @@ const identifier = /[A-Za-zА-Яа-яЁё_][A-Za-zА-Яа-яЁё_0-9]*/u;
 const terms = [
     'package', 'import', 'public', 'class', 'extends', 'version', 'on', 'enable', 'disable', 'start',
     'command', 'permission', 'event', 'as', 'priority', 'ignoreCancelled', 'route', 'method',
-    'let', 'if', 'else', 'return', 'true', 'false', 'null', 'log', 'print', 'exit', 'readLine',
+    'let', 'if', 'else', 'while', 'repeat', 'return', 'true', 'false', 'null', 'log', 'print', 'exit', 'readLine',
+    'discordGetMe', 'discordSend', 'discordMessages', 'telegramGetMe', 'telegramSend', 'telegramUpdates',
     'argCount', 'arg', 'args', 'sender', 'server', 'plugin', 'state', 'this', 'services',
     'newObject', 'openDatabase', 'publishResource', 'findResource', 'javaClass', 'newJava', 'javaProxy', 'javaCast',
     'schedule', 'isPlayer', 'list', 'text', 'requestBody', 'reply', 'ask', 'spawn', 'randomTeleport',

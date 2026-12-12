@@ -1,9 +1,9 @@
-# Gazan 0.7 syntax
+# Gazan 0.8 syntax
 
-Save UTF-8 source in a `.gaz` file named after its class. Use braces for blocks and semicolons or newlines after statements. `//` starts a comment. Strings can contain Unicode.
+Save UTF-8 source in a `.gaz` file named after its class. Use braces for blocks and semicolons or newlines after statements. `//` starts a comment.
 
 ```gazan
-public class Hello {
+class Hello {
     on start {
         let name = readLine();
         if (name == "") {
@@ -20,32 +20,44 @@ gazan compile Hello.gaz
 gazan run Hello.gazc
 ```
 
-## Syntax reference
-
 | Syntax | Meaning |
 | --- | --- |
 | `let name = "Alex";` | Infer the type. Explicit declarations use `string`, `int` or `bool` |
+| `i = i + 1;` | Assign a new value of the same type to a local variable |
 | `true`, `false`, `==`, `!=`, `+` | Boolean values, equality, inequality, integer addition or string concatenation |
-| `if (condition) { … } else { … }` | A conditional in a console or server handler |
+| `<`, `<=`, `>`, `>=` | Integer comparisons |
+| `if (condition) { … } else { … }` | Conditional execution |
+| `while (i < 10) { … }` | Loop while the condition holds |
+| `repeat (3) { … }` | Execute a block a fixed number of times |
 | `on start { … }` | Console entry point. Use `argCount()`, `arg(1)`, `readLine()`, `print(value)` and `exit(code)` |
-| `class Lobby extends Plugin { … }` | Minecraft server plugin |
-| `version "1.0.0";` | Embed module metadata in the compiled file |
-| `on enable { … }`, `on disable { … }` | Lifecycle handlers |
-| `on event PlayerJoin as joined { … }` | Event handler. Other shorthand events include `PlayerQuit`, `BlockBreak` and `BlockPlace` |
-| `command "greet" permission "example.greet" { … }` | Command handler. `sender` is the caller and `args[0]` is the first argument |
-| `import class Helpers;`, `import library Messages;` | Include a sibling `.gaz` or `.gazlib` file |
-| `method greet(name) { return "Hello, " + name + "!"; }` | Object method. Use `this` for the current instance |
-| `newObject("Messages").invoke("greet", "Alex")` | Create an instance and call a method |
-| `openDatabase("notes.sqlite")` | Open or create a SQLite database. Use `db.execute(sql, value)` and `db.first(sql, value)` |
+| `discordSend(channelId, text)` and `telegramSend(chatId, text)` | Send messages from `on start`. See the [bot API guide](bots.md) |
 | `route "GET /" { reply 200 html "<h1>Hello</h1>"; }` | HTTP handler. Use `requestBody` for inbound content, and `text`, `html` or `json` in a reply |
+| `on enable { … }`, `on disable { … }` | Initialization and shutdown handlers for a web application |
 
-`server`, `plugin`, and `state` provide the Bukkit server, GazanLoader instance and module state. Use `javaClass("package.Class")`, `newJava(type, ...)`, `javaProxy(interface, callback)` and `javaCast(type, value)` for Java interop. Object members use dot notation. Arrays, lists and maps use brackets. Server helpers include `publishResource(name, value)`, `findResource(name)`, `schedule(method, ticks)` and `isPlayer(sender)`.
+## Loops
+
+`while` checks the condition before every iteration. `repeat` evaluates its integer count once and skips the body if the count is zero or negative. Variables declared inside a loop are scoped to that block. The console runtime stops a handler that exceeds 100,000 instructions.
+
+```gazan
+class Loops {
+    on start {
+        let i = 0;
+        while (i < 2) {
+            print(i);
+            i = i + 1;
+        }
+        repeat (2) {
+            print("Again");
+        }
+    }
+}
+```
 
 ## Complete examples
 
 - [Console app](../examples/English/Hello.gaz)
+- [Nested loops](../examples/English/Loops.gaz)
 - [HTTP site](../examples/English/Site.gaz)
-- [Lobby plugin](../examples/English/Lobby.gaz) and its [library](../examples/English/Messages.gazlib)
-- [Plugin with SQLite](../examples/English/Notes.gaz)
+- [Discord bot requests](../examples/English/Discord.gaz) and [Telegram bot requests](../examples/English/Telegram.gaz)
 
-For Minecraft, install GazanLoader 0.7.0 and copy the compiled `.gazc` into `plugins/GazanLoader/plugins/`. Build a plugin and its imports with `gazan compile Lobby.gaz`, or build all examples with `gazan build examples/English`. Existing Russian-syntax files and GAZC 1–6 remain supported.
+See [the compatibility archive](../WIKI.md#архив-gazan-06) for older Minecraft examples.
